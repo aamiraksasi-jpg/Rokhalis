@@ -324,6 +324,20 @@ fun WorldCanvas(
                 style = Stroke(width = 3f)
             )
         }
+        if (commandMode == CommandMode.PLANT_TREE) {
+            val center = Offset(size.width * 0.5f, size.height * 0.5f)
+            drawCircle(
+                color = EmeraldPeace.copy(alpha = 0.22f),
+                radius = tilePx * 0.6f,
+                center = center
+            )
+            drawCircle(
+                color = EmeraldPeace,
+                radius = tilePx * 0.6f,
+                center = center,
+                style = Stroke(width = 2.6f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)))
+            )
+        }
 
         // 10. Active Roc destination marker / deployment ring
         gameState.playerRoc.activeDeployment?.let { dep ->
@@ -348,13 +362,13 @@ fun WorldCanvas(
             )
         }
 
-        // 11. THE UNIQUE MYTHICAL ROCS (rendered high ABOVE fog, terrain, and buildings!)
+        // 11. THE UNIQUE MYTHICAL ROCS / EAGLES (rendered high ABOVE fog, terrain, and buildings!)
         if (chunkManager.getFog(gameState.enemyRoc.x.toInt(), gameState.enemyRoc.y.toInt()) != FogState.UNEXPLORED ||
             gameState.enemyRoc.activeDeployment != null
         ) {
-            drawMythicalRoc(gameState.enemyRoc, toScreen(gameState.enemyRoc.x, gameState.enemyRoc.y), tilePx, false, textMeasurer)
+            drawMythicalRoc(gameState.enemyRoc, toScreen(gameState.enemyRoc.x, gameState.enemyRoc.y), tilePx, false, textMeasurer, time)
         }
-        drawMythicalRoc(gameState.playerRoc, toScreen(gameState.playerRoc.x, gameState.playerRoc.y), tilePx, selectedRoc, textMeasurer)
+        drawMythicalRoc(gameState.playerRoc, toScreen(gameState.playerRoc.x, gameState.playerRoc.y), tilePx, selectedRoc, textMeasurer, time)
     }
 }
 
@@ -498,14 +512,48 @@ private fun DrawScope.drawResourceNode(
     val alpha = if (node.isDepleted || node.remaining <= 0) 0.4f else 1f
 
     if (selected) {
-        drawCircle(BrightGold, radius = tilePx * 0.52f, center = pos, style = Stroke(width = 3f))
+        drawCircle(BrightGold, radius = tilePx * 0.56f, center = pos, style = Stroke(width = 3.2f))
+    }
+
+    // Fixed Kingdom Mine stone base collar & glowing permanent aura
+    if (node.isFixedKingdomMine) {
+        drawRoundRect(
+            color = Color(0xFF4A463E),
+            topLeft = Offset(pos.x - tilePx * 0.48f, pos.y - tilePx * 0.42f),
+            size = Size(tilePx * 0.96f, tilePx * 0.88f),
+            cornerRadius = CornerRadius(8f, 8f)
+        )
+        drawRoundRect(
+            color = RoyalGold.copy(alpha = 0.82f),
+            topLeft = Offset(pos.x - tilePx * 0.48f, pos.y - tilePx * 0.42f),
+            size = Size(tilePx * 0.96f, tilePx * 0.88f),
+            cornerRadius = CornerRadius(8f, 8f),
+            style = Stroke(width = 2.2f)
+        )
+    }
+
+    // Soft tilled soil mound under planted trees
+    if (node.isPlantedTree) {
+        drawOval(
+            color = Color(0xFF6B4F2C).copy(alpha = 0.85f),
+            topLeft = Offset(pos.x - tilePx * 0.34f, pos.y + tilePx * 0.08f),
+            size = Size(tilePx * 0.68f, tilePx * 0.28f)
+        )
+        drawOval(
+            color = EmeraldPeace.copy(alpha = 0.55f),
+            topLeft = Offset(pos.x - tilePx * 0.36f, pos.y + tilePx * 0.06f),
+            size = Size(tilePx * 0.72f, tilePx * 0.32f),
+            style = Stroke(width = 1.6f)
+        )
     }
 
     when (node.type) {
         ResourceType.WOOD -> {
             drawRect(Color(0xFF5D4037).copy(alpha = alpha), topLeft = Offset(pos.x - 3f, pos.y + rad * 0.1f), size = Size(6f, rad * 0.9f))
-            drawCircle(Color(0xFF1F5E24).copy(alpha = alpha), radius = rad, center = Offset(pos.x, pos.y - rad * 0.15f))
-            drawCircle(Color(0xFF3A8A3F).copy(alpha = alpha), radius = rad * 0.65f, center = Offset(pos.x - rad * 0.18f, pos.y - rad * 0.32f))
+            val darkCanopy = if (node.isPlantedTree) Color(0xFF287A38) else Color(0xFF1F5E24)
+            val lightCanopy = if (node.isPlantedTree) Color(0xFF52C261) else Color(0xFF3A8A3F)
+            drawCircle(darkCanopy.copy(alpha = alpha), radius = rad, center = Offset(pos.x, pos.y - rad * 0.15f))
+            drawCircle(lightCanopy.copy(alpha = alpha), radius = rad * 0.65f, center = Offset(pos.x - rad * 0.18f, pos.y - rad * 0.32f))
         }
         ResourceType.STONE -> {
             drawRoundRect(
@@ -547,7 +595,20 @@ private fun DrawScope.drawResourceNode(
         }
     }
 
-    if (node.level > 1) {
+    // Timber mine-shaft arch over fixed kingdom mines
+    if (node.isFixedKingdomMine) {
+        val beamColor = Color(0xFF8C5B32)
+        val archW = tilePx * 0.36f
+        drawLine(beamColor, Offset(pos.x - archW, pos.y + tilePx * 0.34f), Offset(pos.x - archW, pos.y - tilePx * 0.28f), strokeWidth = 4.2f)
+        drawLine(beamColor, Offset(pos.x + archW, pos.y + tilePx * 0.34f), Offset(pos.x + archW, pos.y - tilePx * 0.28f), strokeWidth = 4.2f)
+        drawLine(beamColor, Offset(pos.x - archW - 4f, pos.y - tilePx * 0.28f), Offset(pos.x + archW + 4f, pos.y - tilePx * 0.28f), strokeWidth = 4.6f)
+        drawText(
+            textMeasurer = textMeasurer,
+            text = "م${node.level} ∞",
+            topLeft = Offset(pos.x - 16f, pos.y - tilePx * 0.58f),
+            style = TextStyle(color = BrightGold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        )
+    } else if (node.level > 1) {
         drawText(
             textMeasurer = textMeasurer,
             text = "★${node.level}",
@@ -733,42 +794,99 @@ private fun DrawScope.drawRallyFlag(
 }
 
 private fun DrawScope.drawUnit(u: UnitEntity, pos: Offset, tilePx: Float, selected: Boolean) {
-    val bob = sin(u.animPhase) * (if (u.targetX != null) tilePx * 0.05f else 0f)
+    val bob = sin(u.animPhase) * (if (u.targetX != null) tilePx * 0.055f else 0f)
     val rad = when (u.type) {
-        UnitType.WORKER -> tilePx * 0.24f
-        UnitType.INFANTRY -> tilePx * 0.28f
-        UnitType.ARCHER -> tilePx * 0.25f
-        UnitType.DEMOLITION -> tilePx * 0.31f
+        UnitType.WORKER -> tilePx * 0.27f
+        UnitType.INFANTRY -> tilePx * 0.32f
+        UnitType.ARCHER -> tilePx * 0.29f
+        UnitType.DEMOLITION -> tilePx * 0.36f
     }
     val teamColor = if (u.faction == Faction.PLAYER) LapisPlayer else CrimsonEnemy
     val teamBright = if (u.faction == Faction.PLAYER) LapisGlow else CrimsonGlow
+    val outline = Color(0xFF141820)
     val cx = pos.x
     val cy = pos.y - bob
     val dir = if (u.facingRight) 1f else -1f
 
-    if (selected) {
-        drawCircle(BrightGold, radius = rad + 6f, center = pos, style = Stroke(width = 3f))
-    } else if (u.activity == UnitActivity.HOLDING) {
-        drawCircle(AmberReturning.copy(alpha = 0.75f), radius = rad + 4f, center = pos, style = Stroke(width = 2f))
-    } else if (u.activity == UnitActivity.GUARDING) {
-        drawCircle(SkyRocGlow.copy(alpha = 0.75f), radius = rad + 4f, center = pos, style = Stroke(width = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))))
+    // Ground shadow
+    drawOval(
+        color = Color(0x55000000),
+        topLeft = Offset(cx - rad * 1.05f, pos.y + rad * 0.25f),
+        size = Size(rad * 2.1f, rad * 0.72f)
+    )
+
+    // Empire Earth visual class separation at ground base:
+    // Workers have NO heavy tactical ring; Soldiers have crisp solid team rings!
+    if (u.type.isMilitary) {
+        drawOval(
+            color = if (u.type == UnitType.DEMOLITION) AmberReturning.copy(alpha = 0.85f) else teamBright.copy(alpha = 0.85f),
+            topLeft = Offset(cx - rad * 1.12f, pos.y + rad * 0.16f),
+            size = Size(rad * 2.24f, rad * 0.82f),
+            style = Stroke(width = if (u.type == UnitType.DEMOLITION) 2.6f else 2.0f)
+        )
     }
 
-    // Ground shadow
-    drawCircle(Color(0x55000000), radius = rad * 0.95f, center = Offset(cx, pos.y + rad * 0.5f))
+    if (selected) {
+        drawCircle(BrightGold, radius = rad + 6.5f, center = pos, style = Stroke(width = 3.2f))
+    } else if (u.activity == UnitActivity.HOLDING) {
+        drawCircle(AmberReturning.copy(alpha = 0.82f), radius = rad + 4.5f, center = pos, style = Stroke(width = 2.2f))
+    } else if (u.activity == UnitActivity.GUARDING) {
+        drawCircle(
+            SkyRocGlow.copy(alpha = 0.82f),
+            radius = rad + 4.5f,
+            center = pos,
+            style = Stroke(width = 2.2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f)))
+        )
+    }
 
     when (u.type) {
         UnitType.WORKER -> {
-            // Civilian linen tunic + team-color belt/sash + rounded sun hat + visible pickaxe/axe tool!
-            drawRoundRect(Color(0xFFD7C6A5), Offset(cx - rad * 0.55f, cy - rad * 0.2f), Size(rad * 1.1f, rad * 1.05f), CornerRadius(5f, 5f))
-            drawRect(teamColor, Offset(cx - rad * 0.55f, cy + rad * 0.2f), Size(rad * 1.1f, rad * 0.28f))
-            // Head + straw sun hat
-            drawCircle(Color(0xFFE7CBA9), radius = rad * 0.42f, center = Offset(cx, cy - rad * 0.42f))
-            drawLine(Color(0xFFC4A15C), Offset(cx - rad * 0.62f, cy - rad * 0.65f), Offset(cx + rad * 0.62f, cy - rad * 0.65f), strokeWidth = 3.2f)
-            // Visible working tool (pickaxe / axe handle + blade)
-            drawLine(Color(0xFF6D4C41), Offset(cx + dir * rad * 0.35f, cy + rad * 0.35f), Offset(cx + dir * rad * 0.92f, cy - rad * 0.55f), strokeWidth = 2.6f)
-            drawLine(Color(0xFFB0BEC5), Offset(cx + dir * rad * 0.72f, cy - rad * 0.72f), Offset(cx + dir * rad * 1.08f, cy - rad * 0.36f), strokeWidth = 3.4f)
-            // Visible carried resource bundle
+            // 1. Warm civilian linen tunic + brown leather apron + subtle team-color sash
+            drawRoundRect(Color(0xFFEBDCBA), Offset(cx - rad * 0.56f, cy - rad * 0.24f), Size(rad * 1.12f, rad * 1.04f), CornerRadius(6f, 6f))
+            drawRoundRect(outline, Offset(cx - rad * 0.56f, cy - rad * 0.24f), Size(rad * 1.12f, rad * 1.04f), CornerRadius(6f, 6f), style = Stroke(width = 1.6f))
+            // Leather work apron
+            drawRect(Color(0xFF7B5230), Offset(cx - rad * 0.32f, cy + rad * 0.16f), Size(rad * 0.64f, rad * 0.58f))
+            // Thin team-color waist sash (clearly civilian, not armored!)
+            drawRect(teamColor, Offset(cx - rad * 0.56f, cy + rad * 0.08f), Size(rad * 1.12f, rad * 0.20f))
+
+            // 2. Friendly head + wide-brimmed woven straw sun hat (classic Empire Earth worker silhouette!)
+            drawCircle(Color(0xFFEBCBA6), radius = rad * 0.42f, center = Offset(cx, cy - rad * 0.46f))
+            drawCircle(outline, radius = rad * 0.42f, center = Offset(cx, cy - rad * 0.46f), style = Stroke(width = 1.3f))
+            // Straw hat brim
+            drawOval(
+                color = Color(0xFFD9B254),
+                topLeft = Offset(cx - rad * 0.82f, cy - rad * 0.86f),
+                size = Size(rad * 1.64f, rad * 0.44f)
+            )
+            drawOval(
+                color = Color(0xFF6B4E1A),
+                topLeft = Offset(cx - rad * 0.82f, cy - rad * 0.86f),
+                size = Size(rad * 1.64f, rad * 0.44f),
+                style = Stroke(width = 1.4f)
+            )
+            // Straw hat crown + team ribbon
+            drawRoundRect(Color(0xFFE4C46B), Offset(cx - rad * 0.42f, cy - rad * 1.05f), Size(rad * 0.84f, rad * 0.34f), CornerRadius(6f, 6f))
+            drawRect(teamColor, Offset(cx - rad * 0.42f, cy - rad * 0.78f), Size(rad * 0.84f, rad * 0.11f))
+
+            // 3. Large unmistakable pickaxe/axe held high in front of body
+            val toolBase = Offset(cx + dir * rad * 0.32f, cy + rad * 0.46f)
+            val toolTip = Offset(cx + dir * rad * 1.12f, cy - rad * 0.78f)
+            drawLine(Color(0xFF5D3B24), toolBase, toolTip, strokeWidth = 3.8f)
+            val bladeHead = Path().apply {
+                moveTo(toolTip.x - dir * rad * 0.28f, toolTip.y - rad * 0.24f)
+                quadraticTo(
+                    toolTip.x + dir * rad * 0.36f,
+                    toolTip.y - rad * 0.06f,
+                    toolTip.x + dir * rad * 0.18f,
+                    toolTip.y + rad * 0.34f
+                )
+                lineTo(toolTip.x - dir * rad * 0.08f, toolTip.y + rad * 0.04f)
+                close()
+            }
+            drawPath(bladeHead, color = Color(0xFFD0DCE3))
+            drawPath(bladeHead, color = outline, style = Stroke(width = 1.4f))
+
+            // 4. Oversized carried resource bundle on back/shoulder when transporting
             if (u.carryingAmount > 0) {
                 val bundleColor = when (u.carryingType) {
                     ResourceType.FOOD -> BrightGold
@@ -780,60 +898,123 @@ private fun DrawScope.drawUnit(u: UnitEntity, pos: Offset, tilePx: Float, select
                     ResourceType.GOLD -> RoyalGold
                     null -> Color.White
                 }
-                drawCircle(bundleColor, radius = rad * 0.42f, center = Offset(cx - dir * rad * 0.62f, cy))
-                drawCircle(Color(0xAA000000), radius = rad * 0.42f, center = Offset(cx - dir * rad * 0.62f, cy), style = Stroke(width = 1.2f))
+                val bx = cx - dir * rad * 0.72f
+                val by = cy - rad * 0.08f
+                drawCircle(bundleColor, radius = rad * 0.50f, center = Offset(bx, by))
+                drawCircle(outline, radius = rad * 0.50f, center = Offset(bx, by), style = Stroke(width = 1.6f))
             }
         }
         UnitType.INFANTRY -> {
-            // Steel armored body + helmet w/ team crest + curved shield + spear/blade!
-            drawRoundRect(Color(0xFF607D8B), Offset(cx - rad * 0.62f, cy - rad * 0.25f), Size(rad * 1.24f, rad * 1.15f), CornerRadius(6f, 6f))
-            drawRoundRect(teamColor, Offset(cx - rad * 0.62f, cy - rad * 0.25f), Size(rad * 1.24f, rad * 0.38f), CornerRadius(5f, 5f))
-            // Steel helmet + team plume
-            drawCircle(Color(0xFFB0BEC5), radius = rad * 0.44f, center = Offset(cx, cy - rad * 0.52f))
-            drawLine(teamBright, Offset(cx, cy - rad * 0.96f), Offset(cx - dir * rad * 0.32f, cy - rad * 0.78f), strokeWidth = 3.2f)
-            // Visible team-accented kite shield
-            drawRoundRect(teamColor, Offset(cx - dir * rad * 0.92f - if (dir < 0) rad * 0.4f else 0f, cy - rad * 0.12f), Size(rad * 0.42f, rad * 0.85f), CornerRadius(5f, 5f))
-            drawRoundRect(BrightGold, Offset(cx - dir * rad * 0.92f - if (dir < 0) rad * 0.4f else 0f, cy - rad * 0.12f), Size(rad * 0.42f, rad * 0.85f), CornerRadius(5f, 5f), style = Stroke(width = 1.3f))
-            // Upright spear/sword
-            drawLine(Color(0xFFECEFF1), Offset(cx + dir * rad * 0.66f, cy + rad * 0.65f), Offset(cx + dir * rad * 0.72f, cy - rad * 1.05f), strokeWidth = 3f)
+            // 1. Armored iron plate torso + broad shoulder pauldrons + bold team tabard
+            drawRoundRect(Color(0xFF546E7A), Offset(cx - rad * 0.68f, cy - rad * 0.28f), Size(rad * 1.36f, rad * 1.15f), CornerRadius(6f, 6f))
+            drawRoundRect(teamColor, Offset(cx - rad * 0.42f, cy - rad * 0.26f), Size(rad * 0.84f, rad * 1.08f), CornerRadius(4f, 4f))
+            drawRoundRect(outline, Offset(cx - rad * 0.68f, cy - rad * 0.28f), Size(rad * 1.36f, rad * 1.15f), CornerRadius(6f, 6f), style = Stroke(width = 1.8f))
+            // Shoulder pauldrons
+            drawCircle(Color(0xFF90A4AE), radius = rad * 0.28f, center = Offset(cx - rad * 0.62f, cy - rad * 0.18f))
+            drawCircle(Color(0xFF90A4AE), radius = rad * 0.28f, center = Offset(cx + rad * 0.62f, cy - rad * 0.18f))
+
+            // 2. Gleaming steel helmet + bold flowing team crest plume
+            drawCircle(Color(0xFFC5D2D9), radius = rad * 0.46f, center = Offset(cx, cy - rad * 0.56f))
+            drawCircle(outline, radius = rad * 0.46f, center = Offset(cx, cy - rad * 0.56f), style = Stroke(width = 1.6f))
+            val plume = Path().apply {
+                moveTo(cx, cy - rad * 1.02f)
+                quadraticTo(cx - dir * rad * 0.52f, cy - rad * 1.28f, cx - dir * rad * 0.72f, cy - rad * 0.78f)
+                lineTo(cx - dir * rad * 0.20f, cy - rad * 0.84f)
+                close()
+            }
+            drawPath(plume, color = teamBright)
+            drawPath(plume, color = outline, style = Stroke(width = 1.2f))
+
+            // 3. Tall prominent kite/tower shield with golden cross emblem!
+            val shieldW = rad * 0.64f
+            val shieldH = rad * 1.08f
+            val shieldX = cx - dir * rad * 0.74f - shieldW * 0.5f
+            val shieldY = cy - rad * 0.28f
+            drawRoundRect(teamColor, Offset(shieldX, shieldY), Size(shieldW, shieldH), CornerRadius(6f, 6f))
+            drawRoundRect(BrightGold, Offset(shieldX, shieldY), Size(shieldW, shieldH), CornerRadius(6f, 6f), style = Stroke(width = 2.0f))
+            drawLine(BrightGold, Offset(shieldX + shieldW * 0.5f, shieldY + 4f), Offset(shieldX + shieldW * 0.5f, shieldY + shieldH - 4f), strokeWidth = 2.0f)
+            drawLine(BrightGold, Offset(shieldX + 3f, shieldY + shieldH * 0.36f), Offset(shieldX + shieldW - 3f, shieldY + shieldH * 0.36f), strokeWidth = 2.0f)
+
+            // 4. Tall gleaming upright spear/halberd towering above helmet
+            val spearX = cx + dir * rad * 0.76f
+            drawLine(Color(0xFF4E342E), Offset(spearX, cy + rad * 0.72f), Offset(spearX, cy - rad * 1.38f), strokeWidth = 3.2f)
+            val spearTip = Path().apply {
+                moveTo(spearX, cy - rad * 1.72f)
+                lineTo(spearX + rad * 0.22f, cy - rad * 1.22f)
+                lineTo(spearX - rad * 0.22f, cy - rad * 1.22f)
+                close()
+            }
+            drawPath(spearTip, color = Color(0xFFECEFF1))
+            drawPath(spearTip, color = outline, style = Stroke(width = 1.3f))
         }
         UnitType.ARCHER -> {
-            // Hooded forest tunic + team-colored cloak + quiver + curved wooden bow!
-            drawRoundRect(Color(0xFF4E6B47), Offset(cx - rad * 0.52f, cy - rad * 0.22f), Size(rad * 1.04f, rad * 1.05f), CornerRadius(5f, 5f))
-            drawRoundRect(teamColor, Offset(cx - rad * 0.58f, cy - rad * 0.28f), Size(rad * 1.16f, rad * 0.36f), CornerRadius(5f, 5f))
-            // Quiver on back
-            drawLine(Color(0xFF8D6E63), Offset(cx - dir * rad * 0.55f, cy - rad * 0.6f), Offset(cx - dir * rad * 0.2f, cy + rad * 0.35f), strokeWidth = 3.5f)
-            // Hooded head
-            drawCircle(teamColor, radius = rad * 0.42f, center = Offset(cx, cy - rad * 0.48f))
-            // Visible curved wooden bow + drawn string
-            val bowX = cx + dir * rad * 0.32f
+            // 1. Agile forest-green ranger jerkin + team-colored cloak & hood
+            drawRoundRect(Color(0xFF3E6837), Offset(cx - rad * 0.54f, cy - rad * 0.24f), Size(rad * 1.08f, rad * 1.06f), CornerRadius(6f, 6f))
+            drawRoundRect(teamColor, Offset(cx - rad * 0.62f, cy - rad * 0.30f), Size(rad * 1.24f, rad * 0.42f), CornerRadius(5f, 5f))
+            drawRoundRect(outline, Offset(cx - rad * 0.54f, cy - rad * 0.24f), Size(rad * 1.08f, rad * 1.06f), CornerRadius(6f, 6f), style = Stroke(width = 1.6f))
+
+            // 2. Diagonal leather quiver with visible white-fletched arrows on back
+            drawLine(Color(0xFF6D4C41), Offset(cx - dir * rad * 0.64f, cy - rad * 0.74f), Offset(cx - dir * rad * 0.16f, cy + rad * 0.36f), strokeWidth = 5.0f)
+            drawLine(Color.White, Offset(cx - dir * rad * 0.74f, cy - rad * 0.88f), Offset(cx - dir * rad * 0.58f, cy - rad * 0.66f), strokeWidth = 2.6f)
+            drawLine(Color.White, Offset(cx - dir * rad * 0.54f, cy - rad * 0.92f), Offset(cx - dir * rad * 0.48f, cy - rad * 0.68f), strokeWidth = 2.6f)
+
+            // 3. Pointed archer hood in team color
+            val hood = Path().apply {
+                moveTo(cx - dir * rad * 0.56f, cy - rad * 0.86f)
+                lineTo(cx + dir * rad * 0.44f, cy - rad * 0.58f)
+                lineTo(cx + dir * rad * 0.28f, cy - rad * 0.18f)
+                lineTo(cx - dir * rad * 0.46f, cy - rad * 0.26f)
+                close()
+            }
+            drawPath(hood, color = teamColor)
+            drawPath(hood, color = outline, style = Stroke(width = 1.5f))
+
+            // 4. Oversized curved recurve longbow + tight bowstring + nocked arrow pointing forward!
+            val bowX = cx + dir * rad * 0.42f
             drawArc(
-                color = Color(0xFFD7A86E),
-                startAngle = if (dir > 0) -72f else 108f,
-                sweepAngle = 144f,
+                color = Color(0xFFD9A05B),
+                startAngle = if (dir > 0) -78f else 102f,
+                sweepAngle = 156f,
                 useCenter = false,
-                topLeft = Offset(bowX - rad * 0.45f, cy - rad * 0.75f),
-                size = Size(rad * 1.0f, rad * 1.5f),
-                style = Stroke(width = 3f)
+                topLeft = Offset(bowX - rad * 0.52f, cy - rad * 0.92f),
+                size = Size(rad * 1.15f, rad * 1.84f),
+                style = Stroke(width = 4.2f)
             )
-            drawLine(Color.White.copy(alpha = 0.85f), Offset(bowX + dir * rad * 0.05f, cy - rad * 0.68f), Offset(bowX + dir * rad * 0.05f, cy + rad * 0.68f), strokeWidth = 1.2f)
+            val strX = bowX + dir * rad * 0.10f
+            drawLine(Color.White.copy(alpha = 0.92f), Offset(strX, cy - rad * 0.84f), Offset(strX, cy + rad * 0.84f), strokeWidth = 1.5f)
+            // Nocked arrow pointing outward
+            val arrowTipX = bowX + dir * rad * 1.18f
+            drawLine(Color(0xFFECEFF1), Offset(cx + dir * rad * 0.12f, cy), Offset(arrowTipX, cy), strokeWidth = 2.4f)
+            drawCircle(BrightGold, radius = 2.6f, center = Offset(arrowTipX, cy))
         }
         UnitType.DEMOLITION -> {
-            // Heavy reinforced siege frame + team-colored armor band + giant hammer / powder keg!
-            drawRoundRect(Color(0xFF423C38), Offset(cx - rad * 0.7f, cy - rad * 0.3f), Size(rad * 1.4f, rad * 1.2f), CornerRadius(6f, 6f))
-            drawRect(teamColor, Offset(cx - rad * 0.7f, cy - rad * 0.05f), Size(rad * 1.4f, rad * 0.32f))
-            // Iron helmet
-            drawCircle(Color(0xFF78909C), radius = rad * 0.46f, center = Offset(cx, cy - rad * 0.52f))
-            // Glowing demolition charge keg
-            drawRoundRect(Color(0xFFFF8F00), Offset(cx - rad * 0.42f, cy + rad * 0.15f), Size(rad * 0.84f, rad * 0.6f), CornerRadius(4f, 4f))
-            // Heavy siege hammer
-            drawLine(Color(0xFF5D4037), Offset(cx + dir * rad * 0.42f, cy + rad * 0.55f), Offset(cx + dir * rad * 0.92f, cy - rad * 0.72f), strokeWidth = 3.2f)
-            drawRoundRect(Color(0xFF90A4AE), Offset(cx + dir * rad * 0.62f - rad * 0.32f, cy - rad * 0.96f), Size(rad * 0.72f, rad * 0.4f), CornerRadius(3f, 3f))
+            // 1. Bulky dark riveted iron siege chassis + team-colored armor shoulders
+            drawRoundRect(Color(0xFF3A3531), Offset(cx - rad * 0.78f, cy - rad * 0.34f), Size(rad * 1.56f, rad * 1.24f), CornerRadius(7f, 7f))
+            drawRect(teamColor, Offset(cx - rad * 0.78f, cy - rad * 0.10f), Size(rad * 1.56f, rad * 0.32f))
+            drawRoundRect(outline, Offset(cx - rad * 0.78f, cy - rad * 0.34f), Size(rad * 1.56f, rad * 1.24f), CornerRadius(7f, 7f), style = Stroke(width = 2.0f))
+
+            // 2. Heavy iron siege war-helm with dark visor slit
+            drawCircle(Color(0xFF78909C), radius = rad * 0.48f, center = Offset(cx, cy - rad * 0.56f))
+            drawCircle(outline, radius = rad * 0.48f, center = Offset(cx, cy - rad * 0.56f), style = Stroke(width = 1.8f))
+            drawLine(outline, Offset(cx - rad * 0.28f, cy - rad * 0.54f), Offset(cx + rad * 0.28f, cy - rad * 0.54f), strokeWidth = 2.8f)
+
+            // 3. Glowing orange-red powder keg strapped prominently in front with live spark
+            drawRoundRect(Color(0xFFE65100), Offset(cx - rad * 0.46f, cy + rad * 0.14f), Size(rad * 0.92f, rad * 0.66f), CornerRadius(5f, 5f))
+            drawRoundRect(BrightGold, Offset(cx - rad * 0.46f, cy + rad * 0.14f), Size(rad * 0.92f, rad * 0.66f), CornerRadius(5f, 5f), style = Stroke(width = 1.6f))
+            drawCircle(Color(0xFFFFEE58), radius = rad * 0.18f, center = Offset(cx, cy + rad * 0.08f))
+
+            // 4. Giant raised two-handed iron siege hammer/maul
+            val hBase = Offset(cx + dir * rad * 0.38f, cy + rad * 0.56f)
+            val hTop = Offset(cx + dir * rad * 1.02f, cy - rad * 0.98f)
+            drawLine(Color(0xFF4E342E), hBase, hTop, strokeWidth = 4.2f)
+            val maulLeft = hTop.x - rad * 0.46f
+            drawRoundRect(Color(0xFFB0BEC5), Offset(maulLeft, hTop.y - rad * 0.26f), Size(rad * 0.92f, rad * 0.52f), CornerRadius(4f, 4f))
+            drawRoundRect(outline, Offset(maulLeft, hTop.y - rad * 0.26f), Size(rad * 0.92f, rad * 0.52f), CornerRadius(4f, 4f), style = Stroke(width = 1.8f))
         }
     }
 
     if (u.hp < u.maxHp) {
-        drawBar(cx - rad, cy - rad - 10f, rad * 2f, u.hp / u.maxHp, if (u.faction == Faction.PLAYER) EmeraldPeace else CrimsonGlow)
+        drawBar(cx - rad, cy - rad - 13f, rad * 2f, u.hp / u.maxHp, if (u.faction == Faction.PLAYER) EmeraldPeace else CrimsonGlow)
     }
 }
 
@@ -842,7 +1023,8 @@ private fun DrawScope.drawMythicalRoc(
     pos: Offset,
     tilePx: Float,
     selected: Boolean,
-    textMeasurer: TextMeasurer
+    textMeasurer: TextMeasurer,
+    time: Float = 0f
 ) {
     val span = tilePx * (2.65f + (roc.capacityLevel - 1) * 0.16f)
     val flap = sin(roc.wingPhase) * span * 0.16f
@@ -852,10 +1034,20 @@ private fun DrawScope.drawMythicalRoc(
 
     if (isPlayer) {
         drawCircle(
-            color = SkyRocGlow.copy(alpha = 0.24f),
+            color = if (roc.autoExplore) EmeraldPeace.copy(alpha = 0.36f) else SkyRocGlow.copy(alpha = 0.24f),
             radius = visionPx,
             center = pos,
-            style = Stroke(width = 2.2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f)))
+            style = Stroke(
+                width = if (roc.autoExplore) 3.0f else 2.2f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), phase = if (roc.autoExplore) -time * 28f else 0f)
+            )
+        )
+    } else if (roc.autoExplore) {
+        drawCircle(
+            color = CrimsonGlow.copy(alpha = 0.26f),
+            radius = span * 0.95f,
+            center = pos,
+            style = Stroke(width = 2.0f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), phase = -time * 22f))
         )
     }
 

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PlayArrow
@@ -410,6 +411,7 @@ fun IdleWorkersButton(
 fun BottomCommandBar(
     nextLandPriceGold: Int,
     onOpenBuild: () -> Unit,
+    onPlantTree: () -> Unit = {},
     onBuyTerritory: () -> Unit,
     onOpenResearch: () -> Unit,
     onOpenRoc: () -> Unit,
@@ -433,6 +435,7 @@ fun BottomCommandBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             CmdChip("بناء", Icons.Default.Build, RoyalGold, "cmd_build_btn", onOpenBuild)
+            CmdChip("غرس شجر", Icons.Default.Park, EmeraldPeace, "cmd_plant_tree_btn", onPlantTree)
             CmdChip("شراء أرض ($nextLandPriceGold)", Icons.Default.Map, BrightGold, "cmd_buy_territory_btn", onBuyTerritory)
             CmdChip("أبحاث", Icons.Default.Science, LapisGlow, "cmd_research_btn", onOpenResearch)
             CmdChip("الرخ", Icons.Default.FlightTakeoff, SkyRocGlow, "cmd_roc_btn") {
@@ -704,17 +707,19 @@ fun ResourceSiteInfoCard(
     gameState: GameState,
     onUpgrade: () -> Unit,
     onAssignWorker: () -> Unit,
+    onPlantTree: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val curDef = GameConfig.resourceSiteLevelDef(node.level)
     val nextDef = if (node.level < 5) GameConfig.resourceSiteLevelDef(node.level + 1) else null
     val speedPct = (curDef.productionSpeedMult * 100).toInt()
     val effPct = (curDef.extractionEfficiency * 100).toInt()
+    val canUpgradeDepleted = node.isFixedKingdomMine || !node.isDepleted
 
     Surface(
         color = ObsidianPanel,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.5.dp, BrightGold.copy(alpha = 0.85f)),
+        border = BorderStroke(1.5.dp, if (node.isFixedKingdomMine) RoyalGold else BrightGold.copy(alpha = 0.85f)),
         modifier = Modifier
             .widthIn(max = 325.dp)
             .padding(6.dp)
@@ -734,14 +739,18 @@ fun ResourceSiteInfoCard(
                 Column {
                     Text("$siteNameAr (المستوى ${node.level}/5)", style = MaterialTheme.typography.titleMedium, color = BrightGold)
                     val reserveText = when {
+                        node.isFixedKingdomMine -> "الاحتياطي: لا ينفد ∞ (إنتاج دائم داخل المملكة)"
                         node.isDepleted -> "الاحتياطي: مستنفد بالكامل"
-                        node.type == ResourceType.WOOD -> "الاحتياطي: ${node.remaining}/${node.maxAmount} (يتجدد تلقائياً بالغرس)"
+                        node.type == ResourceType.WOOD && node.remaining <= 0 -> "شتلة حديثة الغرس — تنمو تلقائياً لإنتاج الخشب"
+                        node.type == ResourceType.WOOD -> "الاحتياطي: ${node.remaining}/${node.maxAmount} (تُغرس وتتجدد تلقائياً)"
                         else -> "الاحتياطي المتبقي: ${node.remaining}/${node.maxAmount}"
                     }
                     Text(
                         reserveText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (node.isDepleted) CrimsonEnemy else if (node.type == ResourceType.WOOD) EmeraldPeace else ParchmentText
+                        color = if (node.isDepleted && !node.isFixedKingdomMine) CrimsonEnemy
+                        else if (node.isFixedKingdomMine || node.type == ResourceType.WOOD) EmeraldPeace
+                        else ParchmentText
                     )
                 }
                 IconButton(onClick = onClose) {
@@ -753,6 +762,19 @@ fun ResourceSiteInfoCard(
                 Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("الإنتاج والسرعة: $speedPct% • كفاءة الاستخراج: $effPct%", style = MaterialTheme.typography.labelSmall, color = BrightGold)
                     Text("سعة العمال: $assignedWorkers / ${curDef.workerCapacity}", style = MaterialTheme.typography.labelSmall, color = LapisGlow)
+                    if (node.isFixedKingdomMine) {
+                        Text(
+                            "منجم ثابت لا ينفد داخل المملكة • الترقية تضاعف السرعة وسعة العمال",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldPeace
+                        )
+                    } else if (node.isPlantedTree) {
+                        Text(
+                            "شجرة مغروسة تنمو تلقائياً لتوفير الخشب داخل المملكة",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldPeace
+                        )
+                    }
                     if (!insideOwnedTerritory) {
                         Text("خارج حدود مملكتك — اشترِ الأرض المجاورة للترقية", style = MaterialTheme.typography.labelSmall, color = AmberReturning)
                     }
@@ -767,7 +789,7 @@ fun ResourceSiteInfoCard(
                     color = SkyRocGlow
                 )
                 LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth(), color = SkyRocGlow)
-            } else if (nextDef != null && !node.isDepleted) {
+            } else if (nextDef != null && canUpgradeDepleted) {
                 val cost = nextDef.upgradeCost
                 val affordable = gameState.playerKingdom.resources.canAfford(cost) && insideOwnedTerritory
                 Text(
@@ -788,7 +810,7 @@ fun ResourceSiteInfoCard(
                     }
                     OutlinedButton(
                         onClick = onAssignWorker,
-                        enabled = assignedWorkers < curDef.workerCapacity,
+                        enabled = !node.isDepleted && assignedWorkers < curDef.workerCapacity,
                         border = BorderStroke(1.dp, EmeraldPeace),
                         modifier = Modifier.weight(1f).testTag("assign_worker_site_btn")
                     ) {
@@ -804,6 +826,23 @@ fun ResourceSiteInfoCard(
                     modifier = Modifier.fillMaxWidth().testTag("assign_worker_site_btn")
                 ) {
                     Text("إرسال عامل للموقع", color = EmeraldPeace, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (node.type == ResourceType.WOOD && insideOwnedTerritory) {
+                OutlinedButton(
+                    onClick = onPlantTree,
+                    border = BorderStroke(1.dp, EmeraldPeace),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("site_plant_tree_btn")
+                ) {
+                    Icon(Icons.Default.Park, contentDescription = null, tint = EmeraldPeace, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "غرس أشجار جديدة (${GameConfig.TREE_PLANT_COST.food}غ ${GameConfig.TREE_PLANT_COST.gold}ذ)",
+                        color = EmeraldPeace,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -1102,6 +1141,7 @@ fun CommandModeBanner(mode: CommandMode, onCancel: () -> Unit) {
         CommandMode.ORDER_GUARD_LOCATION -> "انقر على موقع على الخريطة لحراسته والدفاع عنه"
         CommandMode.BUY_TERRITORY -> "انقر على قطعة أرض ذهبية ملاصقة لشرائها وتوسيع حدودك"
         CommandMode.SET_RALLY_POINT -> "انقر على الخريطة لوضع راية التجمع (غابة، منجم، مزرعة، أو أرض خالية)"
+        CommandMode.PLANT_TREE -> "انقر داخل حدود مملكتك لغرس الأشجار (${GameConfig.TREE_PLANT_COST.food} غذاء • ${GameConfig.TREE_PLANT_COST.gold} ذهب لكل شجرة)"
         CommandMode.NORMAL -> return
     }
     Surface(

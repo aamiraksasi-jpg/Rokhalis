@@ -925,4 +925,201 @@ class RocKingdomsEngineTest {
         assertTrue(reloaded.playerRoc.isRecalling)
         assertEquals(PeaceWarState.RETURNING_TO_PEACE, reloaded.playerKingdom.peaceWarState)
     }
+
+    @Test
+    fun rocAndEagleAutoExploreRevealsFogChainsWaypointsAndPersists() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 9090L)
+        val home = state.playerKingdom.territory
+
+        // 1. Toggle player Roc auto-explore ON -> selects an unexplored waypoint
+        state = RocManager.toggleAutoExplore(state, Faction.PLAYER, wm.chunkManager)
+        assertTrue(state.playerRoc.autoExplore)
+        val firstTx = state.playerRoc.targetX
+        val firstTy = state.playerRoc.targetY
+        assertTrue("Auto-explore must pick an initial waypoint", firstTx != null && firstTy != null)
+        assertEquals(
+            com.example.game.model.FogState.UNEXPLORED,
+            wm.chunkManager.peekFog(firstTx!!.toInt(), firstTy!!.toInt())
+        )
+
+        val startX = state.playerRoc.x
+        val startY = state.playerRoc.y
+
+        // 2. Step simulation until player Roc flies over and arrives at the first waypoint
+        var chained = false
+        for (i in 0 until 260) {
+            state = wm.stepSimulation(state, 0.08f, home.centerX, home.centerY)
+            if (state.playerRoc.targetX != firstTx || state.playerRoc.targetY != firstTy) {
+                chained = true
+                break
+            }
+        }
+        assertTrue(
+            "Player Roc should have moved from its starting position",
+            kotlin.math.hypot(state.playerRoc.x - startX, state.playerRoc.y - startY) > 1.0f
+        )
+        assertTrue("Player Roc should seamlessly chain to a next waypoint on arrival", chained)
+        assertTrue("Auto-explore must remain active after arrival", state.playerRoc.autoExplore)
+        assertTrue("Next waypoint must be assigned immediately", state.playerRoc.targetX != null && state.playerRoc.targetY != null)
+        assertTrue(
+            "Arrived tile should now be explored or visible in fog-of-war",
+            wm.chunkManager.peekFog(firstTx.toInt(), firstTy.toInt()) != com.example.game.model.FogState.UNEXPLORED
+        )
+
+        // 3. Moshi round-trip preserves autoExplore & exploreCursor
+        val moshi = com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+        val adapter = moshi.adapter(com.example.game.model.GameState::class.java)
+        val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(state)))!!
+        assertEquals(state.playerRoc.autoExplore, restored.playerRoc.autoExplore)
+        assertEquals(state.playerRoc.exploreCursor, restored.playerRoc.exploreCursor)
+
+        // 4. Manual sendRocTo disables autoExplore
+        val sent = RocManager.sendRocTo(state, Faction.PLAYER, home.centerX + 5f, home.centerY + 5f)
+        assertFalse(sent.playerRoc.autoExplore)
+
+        // 5. startWaveDeployment disables autoExplore when troops are loaded
+        val withAuto = RocManager.setAutoExplore(state, Faction.PLAYER, true, wm.chunkManager).let { s ->
+            val soldier = UnitEntity("deploy_test_inf", Faction.PLAYER, UnitType.INFANTRY, s.playerRoc.x, s.playerRoc.y, 135f, 135f, activity = UnitActivity.LOADED_IN_ROC)
+            s.copy(
+                units = s.units + soldier,
+                playerRoc = s.playerRoc.copy(loadedUnitIds = s.playerRoc.loadedUnitIds + soldier.id)
+            )
+        }
+        val deployed = wm.deploymentManager.startWaveDeployment(withAuto, Faction.PLAYER, home.centerX + 4f, home.centerY)
+        assertFalse(deployed.playerRoc.autoExplore)
+
+        // 6. recallAllTroopsAndRoc disables autoExplore
+        val withAuto2 = RocManager.setAutoExplore(state, Faction.PLAYER, true, wm.chunkManager)
+        val recalled = wm.deploymentManager.recallAllTroopsAndRoc(withAuto2, Faction.PLAYER)
+        assertFalse(recalled.playerRoc.autoExplore)
+
+        // 7. Enemy Eagle/Roc auto-explore activates via AIManager when in PEACE and elapsedTime > 15f
+        var aiState = wm.createNewGame(seed = 9191L)
+        assertFalse(aiState.enemyRoc.autoExplore)
+        aiState = aiState.copy(
+            elapsedTime = 20f,
+            aiState = aiState.aiState.copy(decisionTimer = 99f, isAttacking = false, nextAttackAt = 999f),
+            enemyKingdom = aiState.enemyKingdom.copy(peaceWarState = PeaceWarState.PEACE)
+        )
+        aiState = wm.aiManager.updateAI(aiState, wm.chunkManager, 0.1f)
+        assertTrue("Enemy Eagle/Roc should enable auto-explore during peaceful scouting", aiState.enemyRoc.autoExplore)
+        val enemyFirstTx = aiState.enemyRoc.targetX
+        val enemyFirstTy = aiState.enemyRoc.targetY
+        assertTrue("Enemy Eagle/Roc should select an exploration waypoint", enemyFirstTx != null && enemyFirstTy != null)
+
+        var enemyMoved = false
+        val ex0 = aiState.enemyRoc.x
+        val ey0 = aiState.enemyRoc.y
+        repeat(60) {
+            aiState = RocManager.updateRocs(aiState, 0.1f, wm.chunkManager)
+        }
+        if (kotlin.math.hypot(aiState.enemyRoc.x - ex0, aiState.enemyRoc.y - ey0) > 2f) {
+            enemyMoved = true
+        }
+        assertTrue("Enemy Eagle/Roc should actively patrol/sweep across the map", enemyMoved)
+    }
+
+    @Test
+    fun fixedKingdomMinesUpgradeDeepVeinsAndTreePlantingWorks() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 9595L)
+        val pHome = state.playerKingdom.territory
+        val eHome = state.enemyKingdom.territory
+
+        // 1. Both kingdoms must have all 5 fixed mines strictly inside starting territory
+        val expectedTypes = setOf(
+            com.example.game.model.ResourceType.GOLD,
+            com.example.game.model.ResourceType.IRON,
+            com.example.game.model.ResourceType.STONE,
+            com.example.game.model.ResourceType.COPPER,
+            com.example.game.model.ResourceType.COAL
+        )
+        val playerFixed = state.resourceNodes.filter {
+            it.isFixedKingdomMine && state.playerKingdom.containsPoint(it.tileX + 0.5f, it.tileY + 0.5f)
+        }
+        val enemyFixed = state.resourceNodes.filter {
+            it.isFixedKingdomMine && state.enemyKingdom.containsPoint(it.tileX + 0.5f, it.tileY + 0.5f)
+        }
+        assertEquals(expectedTypes, playerFixed.map { it.type }.toSet())
+        assertEquals(expectedTypes, enemyFixed.map { it.type }.toSet())
+        assertTrue(playerFixed.all { it.remaining == GameConfig.FIXED_MINE_BASE_AMOUNT && it.maxAmount == GameConfig.FIXED_MINE_BASE_AMOUNT })
+
+        // Verify richer world resources count
+        assertTrue("World should contain abundant resource deposits", state.resourceNodes.size >= 100)
+
+        // 2. Fixed kingdom mine NEVER depletes even under huge extraction
+        val fixedGold = playerFixed.first { it.type == com.example.game.model.ResourceType.GOLD }
+        val (afterHeavyMine, takenHeavy) = wm.resourceManager.depleteNode(state.resourceNodes, fixedGold.id, 9999)
+        assertEquals(9999, takenHeavy)
+        val goldAfterHeavy = afterHeavyMine.first { it.id == fixedGold.id }
+        assertFalse("Fixed kingdom mine must never be depleted", goldAfterHeavy.isDepleted)
+        assertEquals(GameConfig.FIXED_MINE_BASE_AMOUNT, goldAfterHeavy.remaining)
+
+        // Upgrading a fixed mine boosts level & keeps reserves permanently full at new maxAmount
+        state = state.copy(
+            playerKingdom = state.playerKingdom.copy(
+                resources = state.playerKingdom.resources.copy(food = 1000, wood = 1000, stone = 1000, iron = 1000, gold = 1000)
+            ),
+            resourceNodes = afterHeavyMine
+        )
+        state = wm.startResourceSiteUpgrade(state, fixedGold.id)
+        assertTrue(state.resourceNodes.first { it.id == fixedGold.id }.isUpgrading)
+        val dur2 = GameConfig.resourceSiteLevelDef(2).upgradeDurationSec
+        state = wm.resourceManager.updateResourceNodes(state, dur2 + 0.5f)
+        val upgradedGold = state.resourceNodes.first { it.id == fixedGold.id }
+        assertEquals(2, upgradedGold.level)
+        assertFalse(upgradedGold.isDepleted)
+        assertEquals(GameConfig.FIXED_MINE_BASE_AMOUNT + GameConfig.FIXED_MINE_RESERVE_BONUS_PER_LEVEL, upgradedGold.maxAmount)
+        assertEquals(upgradedGold.maxAmount, upgradedGold.remaining)
+        assertEquals("منجم ذهب ثابت", wm.resourceManager.siteNameAr(upgradedGold))
+
+        // 3. Tree planting validation: reject outside territory and on top of Town Center
+        val beforeInvalid = state.resourceNodes.size
+        val outsideTry = wm.plantPlayerTree(state, eHome.centerX.toInt(), eHome.centerY.toInt())
+        assertEquals(beforeInvalid, outsideTry.resourceNodes.size)
+        val tcTry = wm.plantPlayerTree(state, pHome.centerX.toInt(), pHome.centerY.toInt())
+        assertEquals(beforeInvalid, tcTry.resourceNodes.size)
+
+        // 4. Find an empty walkable tile inside player territory and plant a tree
+        val plantTile = (-5..5).flatMap { dy -> (-5..5).map { dx -> (pHome.centerX.toInt() + dx) to (pHome.centerY.toInt() + dy) } }
+            .first { (tx, ty) ->
+                wm.chunkManager.getTerrain(tx, ty).walkable &&
+                    state.playerKingdom.containsPoint(tx + 0.5f, ty + 0.5f) &&
+                    state.buildings.none { b -> tx in b.tileX until (b.tileX + b.sizeTiles) && ty in b.tileY until (b.tileY + b.sizeTiles) } &&
+                    state.resourceNodes.none { it.tileX == tx && it.tileY == ty }
+            }
+        val foodBefore = state.playerKingdom.resources.food
+        val goldBefore = state.playerKingdom.resources.gold
+        state = wm.plantPlayerTree(state, plantTile.first, plantTile.second)
+        assertEquals(foodBefore - GameConfig.TREE_PLANT_COST.food, state.playerKingdom.resources.food)
+        assertEquals(goldBefore - GameConfig.TREE_PLANT_COST.gold, state.playerKingdom.resources.gold)
+
+        val planted = state.resourceNodes.first { it.isPlantedTree }
+        assertEquals(com.example.game.model.ResourceType.WOOD, planted.type)
+        assertEquals(GameConfig.TREE_INITIAL_WOOD, planted.remaining)
+        assertEquals(GameConfig.TREE_PLANT_MAX_AMOUNT, planted.maxAmount)
+        assertEquals("شجرة مغروسة", wm.resourceManager.siteNameAr(planted))
+
+        // Reject planting on the same occupied tile
+        val countAfterPlant = state.resourceNodes.size
+        val dupTry = wm.plantPlayerTree(state, plantTile.first, plantTile.second)
+        assertEquals(countAfterPlant, dupTry.resourceNodes.size)
+
+        // Planted tree grows automatically via timed forest regeneration
+        state = wm.resourceManager.updateResourceNodes(state, GameConfig.FOREST_REGEN_INTERVAL_SEC + 0.5f)
+        val grownTree = state.resourceNodes.first { it.id == planted.id }
+        assertTrue("Planted tree should regenerate/grow over time", grownTree.remaining > GameConfig.TREE_INITIAL_WOOD)
+
+        // 5. Moshi round-trip preserves isFixedKingdomMine & isPlantedTree
+        val moshi = com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+        val adapter = moshi.adapter(com.example.game.model.GameState::class.java)
+        val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(state)))!!
+        assertTrue(restored.resourceNodes.first { it.id == fixedGold.id }.isFixedKingdomMine)
+        assertTrue(restored.resourceNodes.first { it.id == planted.id }.isPlantedTree)
+    }
 }

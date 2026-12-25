@@ -248,6 +248,7 @@ fun GameScreen(
             BottomCommandBar(
                 nextLandPriceGold = nextLandPrice,
                 onOpenBuild = { viewModel.setPanel(ActivePanel.BUILD) },
+                onPlantTree = { viewModel.setCommandMode(CommandMode.PLANT_TREE) },
                 onBuyTerritory = { viewModel.setCommandMode(CommandMode.BUY_TERRITORY) },
                 onOpenResearch = { viewModel.setPanel(ActivePanel.RESEARCH) },
                 onOpenRoc = { viewModel.setPanel(ActivePanel.ROC) },
@@ -283,7 +284,7 @@ fun GameScreen(
                         )
                         selectedResourceNode != null -> ResourceSiteInfoCard(
                             node = selectedResourceNode,
-                            siteNameAr = worldManager.resourceManager.siteNameAr(selectedResourceNode.type),
+                            siteNameAr = worldManager.resourceManager.siteNameAr(selectedResourceNode),
                             assignedWorkers = worldManager.resourceManager.assignedWorkersCount(gameState, selectedResourceNode.id),
                             insideOwnedTerritory = gameState.playerKingdom.containsPoint(
                                 selectedResourceNode.tileX + 0.5f,
@@ -292,8 +293,58 @@ fun GameScreen(
                             gameState = gameState,
                             onUpgrade = { viewModel.upgradeResourceSite(selectedResourceNode.id) },
                             onAssignWorker = { viewModel.assignIdleWorkerToSite(selectedResourceNode.id) },
+                            onPlantTree = { viewModel.setCommandMode(CommandMode.PLANT_TREE) },
                             onClose = { viewModel.clearSelection() }
                         )
+                        uiState.selectedRoc -> {
+                            val exploring = gameState.playerRoc.autoExplore
+                            Surface(
+                                color = ObsidianPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, BrightGold),
+                                modifier = Modifier
+                                    .widthIn(max = 350.dp)
+                                    .padding(4.dp)
+                                    .testTag("roc_quick_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        "طائر الرخ الأسطوري" + if (exploring) " • يستكشف تلقائياً" else "",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = BrightGold
+                                    )
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { viewModel.toggleRocAutoExplore() },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (exploring) EmeraldPeace else RoyalGold,
+                                                contentColor = ObsidianSolid
+                                            ),
+                                            modifier = Modifier.height(48.dp).testTag("roc_quick_auto_explore_btn")
+                                        ) {
+                                            Text(
+                                                if (exploring) "إيقاف الاستكشاف" else "استكشاف تلقائي",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                        Button(
+                                            onClick = { viewModel.setCommandMode(CommandMode.SET_ROC_DESTINATION) },
+                                            modifier = Modifier.height(48.dp).testTag("roc_quick_move_btn")
+                                        ) { Text("توجيه", style = MaterialTheme.typography.labelSmall) }
+                                        Button(
+                                            onClick = { viewModel.setPanel(ActivePanel.ROC) },
+                                            modifier = Modifier.height(48.dp).testTag("roc_quick_open_panel_btn")
+                                        ) { Text("الأوامر", style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
+                            }
+                        }
                         uiState.selectedUnitIds.isNotEmpty() -> {
                             val hasMilitary = gameState.units.any { it.id in uiState.selectedUnitIds && it.type.isMilitary }
                             Surface(
@@ -424,7 +475,8 @@ fun GameScreen(
                             onRecallAll = { viewModel.recallArmyAndRoc() },
                             onSetPriority = { viewModel.setRocPriority(it) },
                             onSetWaveSize = { viewModel.setRocWaveSize(it) },
-                            onUpgradeRoc = { viewModel.performResearch(it) }
+                            onUpgradeRoc = { viewModel.performResearch(it) },
+                            onToggleAutoExplore = { viewModel.toggleRocAutoExplore() }
                         )
                         ActivePanel.PAUSE -> PauseMenuPanel(
                             onResume = { viewModel.setPanel(ActivePanel.NONE) },

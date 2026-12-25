@@ -192,7 +192,7 @@ class WorldManager {
         next = resourceManager.updateResourceNodes(next, safeDt)
         next = agricultureManager.updateFarms(next, safeDt)
         next = unitManager.updateUnits(next, chunkManager, safeDt)
-        next = RocManager.updateRocs(next, safeDt)
+        next = RocManager.updateRocs(next, safeDt, chunkManager)
         next = deploymentManager.updateDeployments(next, chunkManager, safeDt)
         next = combatManager.updateCombat(next, safeDt)
         next = peaceWarManager.updateStates(next)
@@ -215,6 +215,9 @@ class WorldManager {
 
     fun startResourceSiteUpgrade(state: GameState, nodeId: String): GameState =
         resourceManager.startSiteUpgrade(state, Faction.PLAYER, nodeId)
+
+    fun plantPlayerTree(state: GameState, tx: Int, ty: Int): GameState =
+        resourceManager.plantTree(state, chunkManager, Faction.PLAYER, tx, ty)
 
     fun purchasePlayerTerritory(state: GameState, centerX: Float, centerY: Float): GameState =
         territoryManager.purchaseTerritory(state, resourceManager, Faction.PLAYER, centerX, centerY)

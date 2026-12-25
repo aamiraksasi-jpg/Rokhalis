@@ -193,7 +193,9 @@ data class ResourceNode(
     val upgradeRemainingSec: Float = 0f,
     val upgradeTotalSec: Float = 0f,
     val regenerationTimerSec: Float = 0f,
-    val isDepleted: Boolean = false
+    val isDepleted: Boolean = false,
+    val isFixedKingdomMine: Boolean = false,
+    val isPlantedTree: Boolean = false
 ) {
     val isUpgrading: Boolean get() = upgradeRemainingSec > 0f
 }
@@ -363,7 +365,9 @@ data class RocState(
     val waveSize: Int = 3,
     val wingPhase: Float = 0f,
     val facingRight: Boolean = true,
-    val isRecalling: Boolean = false
+    val isRecalling: Boolean = false,
+    val autoExplore: Boolean = false,
+    val exploreCursor: Int = 0
 )
 
 @JsonClass(generateAdapter = true)
@@ -500,5 +504,6 @@ enum class CommandMode {
     ORDER_GROUP_ATTACK,
     ORDER_GUARD_LOCATION,
     BUY_TERRITORY,
-    SET_RALLY_POINT
+    SET_RALLY_POINT,
+    PLANT_TREE
 }

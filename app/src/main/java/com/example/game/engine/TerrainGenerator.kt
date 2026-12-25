@@ -109,27 +109,58 @@ class TerrainGenerator(private val seed: Long) {
             }
         }
 
-        // Balanced starting resource pockets around BOTH kingdoms (distributed naturally around edges, not right on top of Town Center)
+        // Guaranteed FIXED KINGDOM MINES strictly inside BOTH kingdoms' starting territories
+        // Positioned at ~6.2–7.4 tiles from Town Center (clear of TC & starting units, safely inside radius 12.5)
+        fun addFixedMine(hx: Int, hy: Int, ox: Int, oy: Int, type: ResourceType) {
+            val tx = (hx + ox).coerceIn(3, worldW - 4)
+            val ty = (hy + oy).coerceIn(3, worldH - 4)
+            if (nodes.none { it.tileX == tx && it.tileY == ty }) {
+                val amt = GameConfig.FIXED_MINE_BASE_AMOUNT
+                nodes.add(
+                    ResourceNode(
+                        id = "fixed_mine_${seq++}",
+                        type = type,
+                        tileX = tx,
+                        tileY = ty,
+                        remaining = amt,
+                        maxAmount = amt,
+                        level = 1,
+                        isFixedKingdomMine = true
+                    )
+                )
+            }
+        }
+
+        // Balanced starting resource pockets around BOTH kingdoms
         listOf(px.toInt() to py.toInt(), ex.toInt() to ey.toInt()).forEach { (hx, hy) ->
             val sign = if (hx < worldW / 2) -1 else 1
-            addCluster(hx + sign * 8, hy - 6, ResourceType.WOOD, 5, 2)
-            addCluster(hx + sign * 7, hy + 6, ResourceType.WOOD, 4, 2)
-            addCluster(hx - sign * 8, hy - 7, ResourceType.STONE, 4, 2)
-            addCluster(hx + sign * 9, hy + 2, ResourceType.IRON, 3, 2)
-            addCluster(hx - sign * 7, hy + 8, ResourceType.GOLD, 3, 2)
-            addCluster(hx + sign * 4, hy - 9, ResourceType.COPPER, 3, 2)
-            addCluster(hx + sign * 4, hy + 9, ResourceType.COAL, 3, 2)
+            // 5 guaranteed permanent mines spaced cleanly inside each kingdom (radius 7–8.3 < 12.5)
+            addFixedMine(hx, hy, sign * 7, -2, ResourceType.GOLD)
+            addFixedMine(hx, hy, sign * 7, 3, ResourceType.STONE)
+            addFixedMine(hx, hy, 0, -8, ResourceType.COPPER)
+            addFixedMine(hx, hy, 0, 8, ResourceType.COAL)
+            addFixedMine(hx, hy, -sign * 8, 2, ResourceType.IRON)
+
+            // Extra rich surrounding resource pockets & woodcutting groves
+            addCluster(hx + sign * 8, hy - 6, ResourceType.WOOD, 7, 2)
+            addCluster(hx + sign * 7, hy + 6, ResourceType.WOOD, 6, 2)
+            addCluster(hx - sign * 7, hy + 1, ResourceType.WOOD, 4, 1)
+            addCluster(hx - sign * 8, hy - 7, ResourceType.STONE, 5, 2)
+            addCluster(hx + sign * 9, hy + 2, ResourceType.IRON, 4, 2)
+            addCluster(hx - sign * 7, hy + 8, ResourceType.GOLD, 4, 2)
+            addCluster(hx + sign * 4, hy - 9, ResourceType.COPPER, 4, 2)
+            addCluster(hx + sign * 4, hy + 9, ResourceType.COAL, 4, 2)
         }
 
         // Rich wild deposits spread across the procedural world (rewarding scouting & Roc exploration)
-        for (i in 0 until 32) {
+        for (i in 0 until 48) {
             val tx = rng.nextInt(5, worldW - 5)
             val ty = rng.nextInt(5, worldH - 5)
             if (hypot(tx - px, ty - py) < 12f || hypot(tx - ex, ty - ey) < 12f) continue
             val t = generateTile(tx, ty)
             if (!t.walkable) continue
             when (t) {
-                TerrainType.FOREST -> addCluster(tx, ty, ResourceType.WOOD, 4, 2)
+                TerrainType.FOREST -> addCluster(tx, ty, ResourceType.WOOD, 5, 2)
                 TerrainType.ROCKY -> {
                     val kind = when (rng.nextInt(5)) {
                         0 -> ResourceType.STONE
@@ -138,16 +169,18 @@ class TerrainGenerator(private val seed: Long) {
                         3 -> ResourceType.COPPER
                         else -> ResourceType.COAL
                     }
-                    addCluster(tx, ty, kind, 3, 2)
+                    addCluster(tx, ty, kind, 4, 2)
                 }
-                else -> if (rng.nextFloat() < 0.42f) {
-                    val kind = when (rng.nextInt(4)) {
+                else -> if (rng.nextFloat() < 0.56f) {
+                    val kind = when (rng.nextInt(6)) {
                         0 -> ResourceType.GOLD
                         1 -> ResourceType.IRON
-                        2 -> ResourceType.COPPER
-                        else -> ResourceType.COAL
+                        2 -> ResourceType.STONE
+                        3 -> ResourceType.COPPER
+                        4 -> ResourceType.COAL
+                        else -> ResourceType.WOOD
                     }
-                    addCluster(tx, ty, kind, 2, 1)
+                    addCluster(tx, ty, kind, 3, 2)
                 }
             }
         }

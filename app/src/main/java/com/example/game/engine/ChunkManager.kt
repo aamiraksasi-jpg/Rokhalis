@@ -148,6 +148,21 @@ class ChunkManager(
         ensureChunk(cx, cy).setFog(lx, ly, state)
     }
 
+    fun peekFog(tx: Int, ty: Int): FogState {
+        if (tx < 0 || ty < 0 || tx >= worldWidth || ty >= worldHeight) return FogState.EXPLORED
+        val cx = tx / GameConfig.CHUNK_SIZE
+        val cy = ty / GameConfig.CHUNK_SIZE
+        val lx = tx % GameConfig.CHUNK_SIZE
+        val ly = ty % GameConfig.CHUNK_SIZE
+        val coord = ChunkCoord(cx, cy)
+        activeChunks[coord]?.let { return it.fogAt(lx, ly) }
+        archivedSnapshots[coord]?.let { snap ->
+            val idx = ly * GameConfig.CHUNK_SIZE + lx
+            if (idx in snap.fog.indices) return snap.fog[idx]
+        }
+        return FogState.UNEXPLORED
+    }
+
     fun forEachActiveChunk(block: (ChunkData) -> Unit) {
         activeChunks.values.forEach(block)
     }

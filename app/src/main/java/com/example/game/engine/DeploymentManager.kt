@@ -127,7 +127,8 @@ class DeploymentManager(
             targetX = clampedX,
             targetY = clampedY,
             activeDeployment = deployment,
-            isRecalling = false
+            isRecalling = false,
+            autoExplore = false
         )
 
         var next = if (faction == Faction.PLAYER) {
@@ -256,7 +257,8 @@ class DeploymentManager(
             targetX = home.centerX,
             targetY = home.centerY,
             activeDeployment = null,
-            isRecalling = true
+            isRecalling = true,
+            autoExplore = false
         )
         val after = (if (faction == Faction.PLAYER) state.copy(playerRoc = roc) else state.copy(enemyRoc = roc))
             .copy(

@@ -170,13 +170,14 @@ class AIManager(
                 next = deploymentManager.recallAllTroopsAndRoc(next, Faction.ENEMY)
                 next = next.copy(aiState = next.aiState.copy(isAttacking = false))
             }
-        } else if (next.enemyRoc.targetX == null && next.elapsedTime > 25f && next.enemyKingdom.peaceWarState == PeaceWarState.PEACE) {
-            // Scout smoothly around the map to observe player kingdom without attacking!
-            val angle = next.aiState.lastScoutAngle + 0.85f
-            val sx = (next.playerKingdom.territory.centerX + cos(angle) * 14f).coerceIn(6f, next.worldWidth - 6f)
-            val sy = (next.playerKingdom.territory.centerY + sin(angle) * 12f).coerceIn(6f, next.worldHeight - 6f)
-            next = RocManager.sendRocTo(next, Faction.ENEMY, sx, sy)
-            next = next.copy(aiState = next.aiState.copy(lastScoutAngle = angle))
+        } else if (!next.enemyRoc.autoExplore &&
+            next.enemyRoc.activeDeployment == null &&
+            !next.enemyRoc.isRecalling &&
+            next.elapsedTime > 15f &&
+            next.enemyKingdom.peaceWarState == PeaceWarState.PEACE
+        ) {
+            // Enable automatic land exploration for the rival kingdom's Eagle/Roc
+            next = RocManager.setAutoExplore(next, Faction.ENEMY, true, chunks)
         }
 
         return next

@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
@@ -63,7 +64,8 @@ fun RocCommandPanel(
     onRecallAll: () -> Unit,
     onSetPriority: (List<UnitType>) -> Unit,
     onSetWaveSize: (Int) -> Unit,
-    onUpgradeRoc: (ResearchType) -> Unit
+    onUpgradeRoc: (ResearchType) -> Unit,
+    onToggleAutoExplore: () -> Unit = {}
 ) {
     val roc = gameState.playerRoc
     val cap = RocManager.carryingCapacity(roc)
@@ -218,6 +220,27 @@ fun RocCommandPanel(
                     Icon(Icons.Default.Home, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
                     Text("عودة", style = MaterialTheme.typography.labelLarge)
                 }
+            }
+
+            // Automatic Land Exploration Toggle (Roc & Eagle)
+            Button(
+                onClick = onToggleAutoExplore,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (roc.autoExplore) EmeraldPeace else SlateSurface,
+                    contentColor = if (roc.autoExplore) ObsidianSolid else BrightGold
+                ),
+                border = if (roc.autoExplore) null else BorderStroke(1.dp, BrightGold),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("roc_auto_explore_btn")
+            ) {
+                Icon(Icons.Default.Explore, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
+                Text(
+                    if (roc.autoExplore) "إيقاف الاستكشاف التلقائي للأراضي" else "استكشاف الأراضي تلقائياً",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             if (roc.loadedUnitIds.isNotEmpty()) {

@@ -25,6 +25,8 @@ object GameConfig {
     const val MIN_WAR_DURATION_SEC = 10.0f
     const val STORAGE_DESTRUCTION_LOSS_RATIO = 0.25f
     const val GUARD_DEFENSE_RADIUS = 6.5f
+    const val ROC_EXPLORE_MARGIN_TILES = 6f
+    const val ROC_EXPLORE_GRID_STEP = 12
     const val MAX_POPULATION_BASE = 14
     const val HOUSE_POPULATION_BONUS = 6
 
@@ -36,6 +38,15 @@ object GameConfig {
     // Timed forest regeneration (woodcutting sites only)
     const val FOREST_REGEN_INTERVAL_SEC = 9.0f
     const val FOREST_REGEN_AMOUNT = 14
+
+    // Fixed kingdom mines (guaranteed permanent deposits inside each kingdom)
+    const val FIXED_MINE_BASE_AMOUNT = 600
+    const val FIXED_MINE_RESERVE_BONUS_PER_LEVEL = 250
+
+    // Tree planting (ghars al-ashjar) inside owned territory
+    val TREE_PLANT_COST = ResourceAmounts(food = 15, gold = 5)
+    const val TREE_INITIAL_WOOD = 90
+    const val TREE_PLANT_MAX_AMOUNT = 260
 
     data class ResourceSiteLevelDef(
         val level: Int,

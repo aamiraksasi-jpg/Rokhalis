@@ -291,6 +291,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         "انقر على إحدى القطع الذهبية المجاورة لشرائها ($price ذهب)"
                     }
                     CommandMode.SET_RALLY_POINT -> "انقر على الخريطة لتعيين نقطة التجمع"
+                    CommandMode.PLANT_TREE -> "انقر داخل حدود مملكتك لغرس الأشجار (${GameConfig.TREE_PLANT_COST.food} غذاء • ${GameConfig.TREE_PLANT_COST.gold} ذهب)"
                     CommandMode.PLACE_BUILDING -> it.toastAr
                     CommandMode.NORMAL -> null
                 }
@@ -466,6 +467,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else {
                     _uiState.update { it.copy(commandMode = CommandMode.NORMAL) }
+                }
+                return
+            }
+
+            CommandMode.PLANT_TREE -> {
+                val next = worldManager.plantPlayerTree(gs, worldX.toInt(), worldY.toInt())
+                _uiState.update {
+                    it.copy(
+                        gameState = next,
+                        commandMode = CommandMode.PLANT_TREE,
+                        toastAr = next.statusMessageAr
+                    )
                 }
                 return
             }
@@ -724,6 +737,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val gs = _uiState.value.gameState ?: return
         val next = RocManager.setWaveSize(gs, Faction.PLAYER, size)
         _uiState.update { it.copy(gameState = next) }
+    }
+
+    fun toggleRocAutoExplore() {
+        val gs = _uiState.value.gameState ?: return
+        val next = RocManager.toggleAutoExplore(gs, Faction.PLAYER, worldManager.chunkManager)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
     }
 
     fun declareWar() {
