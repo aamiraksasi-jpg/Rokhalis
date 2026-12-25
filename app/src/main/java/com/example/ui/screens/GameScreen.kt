@@ -3,14 +3,18 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -50,6 +54,7 @@ import com.example.ui.theme.BrightGold
 import com.example.ui.theme.BronzeEdge
 import com.example.ui.theme.CrimsonEnemy
 import com.example.ui.theme.EmeraldPeace
+import com.example.ui.theme.FogUnexplored
 import com.example.ui.theme.ObsidianPanel
 import com.example.ui.theme.ObsidianSolid
 import com.example.ui.theme.ParchmentText
@@ -90,8 +95,12 @@ fun GameScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Fullscreen interactive RTS World Canvas
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FogUnexplored)
+    ) {
+        // Fullscreen interactive RTS World Canvas (fills 100% edge-to-edge behind cutouts & transient bars)
         WorldCanvas(
             gameState = gameState,
             chunkManager = worldManager.chunkManager,
@@ -109,47 +118,85 @@ fun GameScreen(
             onLongPressWorld = { wx, wy -> viewModel.handleWorldLongPress(wx, wy) }
         )
 
-        // Safe-area adaptive HUD overlay (works seamlessly in full-screen portrait AND landscape!)
-        androidx.compose.foundation.layout.BoxWithConstraints(
+        // Display-cutout-safe adaptive HUD overlay (no reflow when system bars appear transiently on edge swipe)
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .windowInsetsPadding(WindowInsets.displayCutout)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
             val isPortrait = maxHeight >= maxWidth
+            val isCompactHeight = maxHeight < 420.dp
+            val minimapReservedEnd = if (isPortrait) 0.dp else 140.dp
+            val cardBottomPadding = if (isPortrait) 64.dp else 56.dp
+            val cardMaxHeight = (maxHeight - if (isCompactHeight) 122.dp else 142.dp).coerceAtLeast(130.dp)
+            val modalMaxHeight = (maxHeight - 16.dp).coerceAtLeast(200.dp)
 
-            // TOP: Resource bar + Peace/War pill + speed + pause
+            // TOP: Compact single-row Resource bar + Idle Workers button in landscape
             Column(
-                modifier = Modifier.align(Alignment.TopCenter),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                TopResourceHud(
-                    gameState = gameState,
-                    popUsed = popUsed,
-                    storageCap = storageCap,
-                    outsideMilitaryCount = outsideCount,
-                    simSpeed = uiState.simSpeed,
-                    isPaused = uiState.isPaused,
-                    onDeclareWar = { viewModel.declareWar() },
-                    onRequestPeace = { viewModel.requestPeace() },
-                    onToggleSpeed = {
-                        val next = when (uiState.simSpeed) {
-                            1.0f -> 1.5f
-                            1.5f -> 2.0f
-                            else -> 1.0f
-                        }
-                        viewModel.setSimSpeed(next)
-                    },
-                    onPause = { viewModel.togglePause() }
-                )
-
-                // Always-visible Idle Workers detection & cycling button
-                IdleWorkersButton(
-                    idleCount = idleWorkersCount,
-                    onClick = { viewModel.selectNextIdleWorker() },
-                    modifier = Modifier.align(Alignment.Start)
-                )
+                if (isPortrait) {
+                    TopResourceHud(
+                        gameState = gameState,
+                        popUsed = popUsed,
+                        storageCap = storageCap,
+                        outsideMilitaryCount = outsideCount,
+                        simSpeed = uiState.simSpeed,
+                        isPaused = uiState.isPaused,
+                        onDeclareWar = { viewModel.declareWar() },
+                        onRequestPeace = { viewModel.requestPeace() },
+                        onToggleSpeed = {
+                            val next = when (uiState.simSpeed) {
+                                1.0f -> 1.5f
+                                1.5f -> 2.0f
+                                else -> 1.0f
+                            }
+                            viewModel.setSimSpeed(next)
+                        },
+                        onPause = { viewModel.togglePause() }
+                    )
+                    IdleWorkersButton(
+                        idleCount = idleWorkersCount,
+                        onClick = { viewModel.selectNextIdleWorker() },
+                        modifier = Modifier.align(Alignment.Start)
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TopResourceHud(
+                            gameState = gameState,
+                            popUsed = popUsed,
+                            storageCap = storageCap,
+                            outsideMilitaryCount = outsideCount,
+                            simSpeed = uiState.simSpeed,
+                            isPaused = uiState.isPaused,
+                            onDeclareWar = { viewModel.declareWar() },
+                            onRequestPeace = { viewModel.requestPeace() },
+                            onToggleSpeed = {
+                                val next = when (uiState.simSpeed) {
+                                    1.0f -> 1.5f
+                                    1.5f -> 2.0f
+                                    else -> 1.0f
+                                }
+                                viewModel.setSimSpeed(next)
+                            },
+                            onPause = { viewModel.togglePause() },
+                            modifier = Modifier.weight(1f)
+                        )
+                        IdleWorkersButton(
+                            idleCount = idleWorkersCount,
+                            onClick = { viewModel.selectNextIdleWorker() }
+                        )
+                    }
+                }
 
                 // Active command mode instruction banner
                 if (uiState.commandMode != CommandMode.NORMAL) {
@@ -176,7 +223,7 @@ fun GameScreen(
                 }
             }
 
-            // BOTTOM-END: Interactive Minimap (lifted cleanly above command bar on portrait!)
+            // BOTTOM-END: Interactive Minimap (compact on short landscape screens, lifted on portrait)
             MinimapPanel(
                 gameState = gameState,
                 chunkManager = worldManager.chunkManager,
@@ -187,7 +234,7 @@ fun GameScreen(
                     .padding(bottom = if (isPortrait) 64.dp else 0.dp)
             )
 
-            // BOTTOM-CENTER: Quick one-handed RTS Command Bar
+            // BOTTOM-CENTER / BOTTOM-START: Quick one-handed RTS Command Bar (never overlaps Minimap)
             BottomCommandBar(
                 nextLandPriceGold = nextLandPrice,
                 onOpenBuild = { viewModel.setPanel(ActivePanel.BUILD) },
@@ -198,15 +245,18 @@ fun GameScreen(
                 onSelectAllWorkers = { viewModel.selectAllWorkers() },
                 onFocusRoc = { viewModel.focusRoc() },
                 onOpenMenu = { viewModel.setPanel(ActivePanel.PAUSE) },
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier
+                    .align(if (isPortrait) Alignment.BottomCenter else Alignment.BottomStart)
+                    .padding(end = minimapReservedEnd)
             )
 
-            // BOTTOM-START: Contextual Selection Card (building / resource site / unit group / Roc)
+            // BOTTOM-START (lifted cleanly above command bar): Contextual Selection Card
             if (uiState.activePanel == ActivePanel.NONE) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(bottom = if (isPortrait) 64.dp else 0.dp)
+                        .padding(bottom = cardBottomPadding)
+                        .heightIn(max = cardMaxHeight)
                 ) {
                     when {
                         selectedBuilding != null -> BuildingSelectionCard(
@@ -269,7 +319,11 @@ fun GameScreen(
 
             // CENTER MODAL PANELS (Build / Research / Roc Command / Pause / Save-Load / Settings)
             if (uiState.activePanel != ActivePanel.NONE) {
-                Box(modifier = Modifier.align(Alignment.Center)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .heightIn(max = modalMaxHeight)
+                ) {
                     when (uiState.activePanel) {
                         ActivePanel.BUILD -> BuildMenuPanel(
                             gameState = gameState,

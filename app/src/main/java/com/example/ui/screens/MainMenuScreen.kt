@@ -9,11 +9,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -74,7 +74,11 @@ fun MainMenuScreen(
     var showLoads by remember { mutableStateOf(false) }
     val previewPainter = if (LocalInspectionMode.current) painterResource(R.drawable.img_menu_hero_1798195400977) else null
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianSolid)
+    ) {
         val isPortrait = maxHeight >= maxWidth
 
         // Fullscreen painted kingdom valley backdrop with soaring golden Roc
@@ -118,8 +122,8 @@ fun MainMenuScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 24.dp, vertical = 20.dp)
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
             ) {
                 if (showLoads) {
                     Box(modifier = Modifier.align(Alignment.Center)) {
@@ -257,18 +261,20 @@ fun MainMenuScreen(
                 }
             }
         } else {
-            // Fullscreen Landscape layout
+            // Fullscreen Landscape layout (adaptive across 16:9 to 21:9, cutout-safe, scrollable on compact heights)
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 28.dp, vertical = 18.dp),
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(
-                    modifier = Modifier.widthIn(max = 390.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .widthIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
                         color = ObsidianPanel,
