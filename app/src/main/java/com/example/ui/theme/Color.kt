@@ -1,0 +1,37 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Sunlit Bronze-Age Royal Strategy Palette
+val RoyalGold = Color(0xFFE0B44C)
+val BrightGold = Color(0xFFF6D884)
+val BronzeEdge = Color(0xFF9E7730)
+val ObsidianPanel = Color(0xE8171A1F)
+val ObsidianSolid = Color(0xFF141820)
+val SlateSurface = Color(0xFF212630)
+val LapisPlayer = Color(0xFF2D76D1)
+val LapisGlow = Color(0xFF5CA4FF)
+val CrimsonEnemy = Color(0xFFD1453B)
+val CrimsonGlow = Color(0xFFFF7A70)
+val ParchmentText = Color(0xFFF6EED9)
+val MutedSand = Color(0xFFC2B79E)
+val EmeraldPeace = Color(0xFF3FB979)
+val AmberReturning = Color(0xFFE6A23C)
+val SkyRocGlow = Color(0xFFFFE596)
+
+// Terrain Paint Palette (rich daylight tabletop cartography)
+val GrassBase = Color(0xFF6B9449)
+val GrassAlt = Color(0xFF618940)
+val ForestBase = Color(0xFF3F6A34)
+val ForestCanopyDark = Color(0xFF2A4D22)
+val ForestCanopyLight = Color(0xFF4F823E)
+val AgriSoil = Color(0xFF9F8447)
+val AgriGreen = Color(0xFF819A44)
+val RockyGround = Color(0xFF878377)
+val MountainBase = Color(0xFF635F58)
+val MountainSnow = Color(0xFFEAE8E1)
+val WaterDeep = Color(0xFF225D7E)
+val WaterLight = Color(0xFF3682A6)
+val WaterShimmer = Color(0xFF7EC8E3)
+val FogUnexplored = Color(0xFF111419)
+val FogExploredOverlay = Color(0x88101318)

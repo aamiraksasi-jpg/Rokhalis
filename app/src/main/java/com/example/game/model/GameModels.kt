@@ -1,0 +1,419 @@
+package com.example.game.model
+
+import com.squareup.moshi.JsonClass
+
+enum class Faction {
+    PLAYER,
+    ENEMY
+}
+
+enum class ResourceType(val labelAr: String) {
+    FOOD("غذاء"),
+    WOOD("خشب"),
+    STONE("حجر"),
+    IRON("حديد"),
+    GOLD("ذهب")
+}
+
+enum class TerrainType(val walkable: Boolean) {
+    GRASSLAND(true),
+    FOREST(true),
+    AGRICULTURAL(true),
+    ROCKY(true),
+    MOUNTAIN(false),
+    RIVER(false),
+    LAKE(false)
+}
+
+enum class FogState {
+    UNEXPLORED,
+    EXPLORED,
+    VISIBLE
+}
+
+enum class HistoricalAge(val labelAr: String, val order: Int, val implementedInPhase1: Boolean) {
+    PREHISTORIC("عصر ما قبل التاريخ", 0, false),
+    ANCIENT("العصر القديم", 1, true),
+    CLASSICAL("العصر الكلاسيكي", 2, false),
+    MEDIEVAL("العصور الوسطى", 3, false),
+    INDUSTRIAL("العصر الصناعي", 4, false),
+    MODERN("العصر الحديث", 5, false),
+    FUTURE("عصر المستقبل", 6, false)
+}
+
+enum class BuildingType(val labelAr: String) {
+    TOWN_CENTER("المركز المدني"),
+    HOUSE("منزل"),
+    STORAGE("مخزن موارد"),
+    FARM("مزرعة"),
+    BARRACKS("ثكنة عسكرية"),
+    TOWER("برج دفاعي"),
+    ROC_NEST("عش الرخ")
+}
+
+enum class UnitType(val labelAr: String, val isMilitary: Boolean) {
+    WORKER("عامل", false),
+    INFANTRY("مشاة", true),
+    ARCHER("رامي سهام", true),
+    DEMOLITION("وحدة هدم", true)
+}
+
+enum class CropStage(val labelAr: String) {
+    EMPTY("فارغة"),
+    PLANTING("زراعة"),
+    GROWING_1("نمو مبكر"),
+    GROWING_2("نمو متوسط"),
+    READY_TO_HARVEST("جاهزة للحصاد")
+}
+
+enum class PeaceWarState(val labelAr: String) {
+    PEACE("سلام"),
+    WAR("حرب"),
+    RETURNING_TO_PEACE("عودة للسلام")
+}
+
+enum class GameDifficulty(val labelAr: String) {
+    EASY("سهل"),
+    NORMAL("عادي"),
+    HARD("صعب")
+}
+
+enum class ResearchType(val labelAr: String, val category: ResearchCategory) {
+    WORKER_EFFICIENCY("كفاءة العمال", ResearchCategory.ECONOMY),
+    AGRICULTURE_YIELD("إنتاجية الزراعة", ResearchCategory.ECONOMY),
+    UNIT_ATTACK("هجوم الوحدات", ResearchCategory.MILITARY),
+    UNIT_ARMOR("دروع الوحدات", ResearchCategory.MILITARY),
+    UNIT_SPEED("سرعة الوحدات", ResearchCategory.MILITARY),
+    ROC_FLIGHT_SPEED("سرعة طيران الرخ", ResearchCategory.ROC),
+    ROC_CAPACITY("سعة حمل الرخ", ResearchCategory.ROC),
+    ROC_VISION("مدى رؤية الرخ", ResearchCategory.ROC),
+    ROC_DEPLOY_SPEED("سرعة إنزال الرخ", ResearchCategory.ROC)
+}
+
+enum class ResearchCategory {
+    ECONOMY,
+    MILITARY,
+    ROC
+}
+
+@JsonClass(generateAdapter = true)
+data class ResourceAmounts(
+    val food: Int = 0,
+    val wood: Int = 0,
+    val stone: Int = 0,
+    val iron: Int = 0,
+    val gold: Int = 0
+) {
+    operator fun get(type: ResourceType): Int = when (type) {
+        ResourceType.FOOD -> food
+        ResourceType.WOOD -> wood
+        ResourceType.STONE -> stone
+        ResourceType.IRON -> iron
+        ResourceType.GOLD -> gold
+    }
+
+    fun withAdded(type: ResourceType, delta: Int): ResourceAmounts = when (type) {
+        ResourceType.FOOD -> copy(food = (food + delta).coerceAtLeast(0))
+        ResourceType.WOOD -> copy(wood = (wood + delta).coerceAtLeast(0))
+        ResourceType.STONE -> copy(stone = (stone + delta).coerceAtLeast(0))
+        ResourceType.IRON -> copy(iron = (iron + delta).coerceAtLeast(0))
+        ResourceType.GOLD -> copy(gold = (gold + delta).coerceAtLeast(0))
+    }
+
+    fun canAfford(cost: ResourceAmounts): Boolean =
+        food >= cost.food && wood >= cost.wood && stone >= cost.stone && iron >= cost.iron && gold >= cost.gold
+
+    fun subtract(cost: ResourceAmounts): ResourceAmounts = ResourceAmounts(
+        food = (food - cost.food).coerceAtLeast(0),
+        wood = (wood - cost.wood).coerceAtLeast(0),
+        stone = (stone - cost.stone).coerceAtLeast(0),
+        iron = (iron - cost.iron).coerceAtLeast(0),
+        gold = (gold - cost.gold).coerceAtLeast(0)
+    )
+
+    fun plus(other: ResourceAmounts): ResourceAmounts = ResourceAmounts(
+        food = food + other.food,
+        wood = wood + other.wood,
+        stone = stone + other.stone,
+        iron = iron + other.iron,
+        gold = gold + other.gold
+    )
+
+    fun scale(factor: Float): ResourceAmounts = ResourceAmounts(
+        food = (food * factor).toInt(),
+        wood = (wood * factor).toInt(),
+        stone = (stone * factor).toInt(),
+        iron = (iron * factor).toInt(),
+        gold = (gold * factor).toInt()
+    )
+}
+
+@JsonClass(generateAdapter = true)
+data class Vec2(
+    val x: Float = 0f,
+    val y: Float = 0f
+)
+
+@JsonClass(generateAdapter = true)
+data class ResourceNode(
+    val id: String,
+    val type: ResourceType,
+    val tileX: Int,
+    val tileY: Int,
+    val remaining: Int,
+    val maxAmount: Int
+)
+
+@JsonClass(generateAdapter = true)
+data class ChunkCoord(
+    val cx: Int,
+    val cy: Int
+)
+
+@JsonClass(generateAdapter = true)
+data class ChunkSnapshot(
+    val cx: Int,
+    val cy: Int,
+    val tiles: List<TerrainType>,
+    val fog: List<FogState>,
+    val modified: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class FarmState(
+    val stage: CropStage = CropStage.EMPTY,
+    val progress: Float = 0f,
+    val assignedWorkerId: String? = null,
+    val cyclesCompleted: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class TrainingOrder(
+    val unitType: UnitType,
+    val remainingTime: Float,
+    val totalTime: Float
+)
+
+@JsonClass(generateAdapter = true)
+data class Building(
+    val id: String,
+    val faction: Faction,
+    val type: BuildingType,
+    val tileX: Int,
+    val tileY: Int,
+    val sizeTiles: Int,
+    val hp: Float,
+    val maxHp: Float,
+    val buildProgress: Float,
+    val isComplete: Boolean,
+    val level: Int = 1,
+    val farmState: FarmState? = null,
+    val trainingQueue: List<TrainingOrder> = emptyList(),
+    val attackCooldown: Float = 0f,
+    val lastCombatTime: Float = -999f
+) {
+    val centerX: Float get() = tileX + sizeTiles * 0.5f
+    val centerY: Float get() = tileY + sizeTiles * 0.5f
+}
+
+enum class UnitActivity {
+    IDLE,
+    MOVING,
+    GATHERING,
+    RETURNING_RESOURCE,
+    BUILDING,
+    FARMING,
+    ATTACKING,
+    LOADED_IN_ROC,
+    RETREATING
+}
+
+@JsonClass(generateAdapter = true)
+data class UnitEntity(
+    val id: String,
+    val faction: Faction,
+    val type: UnitType,
+    val x: Float,
+    val y: Float,
+    val hp: Float,
+    val maxHp: Float,
+    val activity: UnitActivity = UnitActivity.IDLE,
+    val targetX: Float? = null,
+    val targetY: Float? = null,
+    val path: List<Vec2> = emptyList(),
+    val targetEntityId: String? = null,
+    val carryingType: ResourceType? = null,
+    val carryingAmount: Int = 0,
+    val attackCooldown: Float = 0f,
+    val gatherTimer: Float = 0f,
+    val isDeployedOutside: Boolean = false,
+    val facingRight: Boolean = true,
+    val animPhase: Float = 0f
+)
+
+@JsonClass(generateAdapter = true)
+data class DeploymentQueueItem(
+    val unitId: String,
+    val unitType: UnitType,
+    val priorityOrder: Int
+)
+
+@JsonClass(generateAdapter = true)
+data class ActiveDeployment(
+    val dropX: Float,
+    val dropY: Float,
+    val attackTargetId: String? = null,
+    val targetX: Float? = null,
+    val targetY: Float? = null,
+    val queue: List<DeploymentQueueItem> = emptyList(),
+    val waveSize: Int = 3,
+    val timer: Float = 0f,
+    val deployedCount: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class RocState(
+    val faction: Faction,
+    val x: Float,
+    val y: Float,
+    val targetX: Float? = null,
+    val targetY: Float? = null,
+    val speedLevel: Int = 1,
+    val capacityLevel: Int = 1,
+    val visionLevel: Int = 1,
+    val deploySpeedLevel: Int = 1,
+    val loadedUnitIds: List<String> = emptyList(),
+    val priorityOrder: List<UnitType> = listOf(UnitType.DEMOLITION, UnitType.INFANTRY, UnitType.ARCHER),
+    val activeDeployment: ActiveDeployment? = null,
+    val waveSize: Int = 3,
+    val wingPhase: Float = 0f,
+    val facingRight: Boolean = true,
+    val isRecalling: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class Territory(
+    val centerX: Float,
+    val centerY: Float,
+    val radius: Float
+) {
+    fun contains(x: Float, y: Float): Boolean {
+        val dx = x - centerX
+        val dy = y - centerY
+        return (dx * dx + dy * dy) <= radius * radius
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class KingdomState(
+    val faction: Faction,
+    val age: HistoricalAge = HistoricalAge.ANCIENT,
+    val resources: ResourceAmounts,
+    val territory: Territory,
+    val peaceWarState: PeaceWarState = PeaceWarState.PEACE,
+    val warDeclaredBySelf: Boolean = false,
+    val lastCombatTime: Float = -999f,
+    val peaceReturnRequested: Boolean = false,
+    val researchLevels: Map<ResearchType, Int> = emptyMap(),
+    val populationCap: Int = 15,
+    val defeated: Boolean = false
+) {
+    fun researchLevel(type: ResearchType): Int = researchLevels[type] ?: 0
+}
+
+@JsonClass(generateAdapter = true)
+data class Projectile(
+    val id: String,
+    val faction: Faction,
+    val fromX: Float,
+    val fromY: Float,
+    val toX: Float,
+    val toY: Float,
+    val progress: Float = 0f,
+    val speed: Float = 3.2f,
+    val targetId: String? = null,
+    val damage: Float = 0f,
+    val isTowerShot: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class VisualEffect(
+    val id: String,
+    val kind: FxKind,
+    val x: Float,
+    val y: Float,
+    val life: Float,
+    val maxLife: Float,
+    val label: String = ""
+)
+
+enum class FxKind {
+    HIT,
+    EXPLOSION,
+    DROP_RING,
+    GATHER_SPARK,
+    TEXT_POP,
+    BUILD_DUST
+}
+
+@JsonClass(generateAdapter = true)
+data class AIState(
+    val difficulty: GameDifficulty = GameDifficulty.NORMAL,
+    val decisionTimer: Float = 0f,
+    val waveCounter: Int = 0,
+    val lastScoutAngle: Float = 0f,
+    val nextAttackAt: Float = 140f,
+    val isAttacking: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphicsSettings(
+    val highQualityTerrain: Boolean = true,
+    val showParticles: Boolean = true,
+    val showGridLines: Boolean = false,
+    val maxPopulationLimit: Int = 120
+)
+
+@JsonClass(generateAdapter = true)
+data class GameState(
+    val seed: Long,
+    val elapsedTime: Float = 0f,
+    val difficulty: GameDifficulty = GameDifficulty.NORMAL,
+    val worldWidth: Int,
+    val worldHeight: Int,
+    val playerKingdom: KingdomState,
+    val enemyKingdom: KingdomState,
+    val buildings: List<Building> = emptyList(),
+    val units: List<UnitEntity> = emptyList(),
+    val resourceNodes: List<ResourceNode> = emptyList(),
+    val playerRoc: RocState,
+    val enemyRoc: RocState,
+    val projectiles: List<Projectile> = emptyList(),
+    val effects: List<VisualEffect> = emptyList(),
+    val aiState: AIState = AIState(),
+    val modifiedChunks: List<ChunkSnapshot> = emptyList(),
+    val nextEntitySeq: Int = 1,
+    val statusMessageAr: String = "ابدأ بتوسيع مملكتك وتطوير طائر الرخ",
+    val outcome: MatchOutcome = MatchOutcome.ONGOING,
+    val settings: GraphicsSettings = GraphicsSettings()
+) {
+    fun kingdom(faction: Faction): KingdomState =
+        if (faction == Faction.PLAYER) playerKingdom else enemyKingdom
+
+    fun roc(faction: Faction): RocState =
+        if (faction == Faction.PLAYER) playerRoc else enemyRoc
+}
+
+enum class MatchOutcome {
+    ONGOING,
+    VICTORY,
+    DEFEAT
+}
+
+enum class CommandMode {
+    NORMAL,
+    PLACE_BUILDING,
+    SET_ROC_DESTINATION,
+    SET_DEPLOYMENT_POINT,
+    ORDER_ATTACK_MOVE
+}

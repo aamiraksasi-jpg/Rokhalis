@@ -1,0 +1,299 @@
+package com.example.game.config
+
+import com.example.game.model.BuildingType
+import com.example.game.model.GameDifficulty
+import com.example.game.model.ResearchType
+import com.example.game.model.ResourceAmounts
+import com.example.game.model.ResourceType
+import com.example.game.model.UnitType
+
+object GameConfig {
+    // World & Chunking (configurable, no artificial visible border inside active view)
+    const val CHUNK_SIZE = 16
+    const val WORLD_CHUNKS_X = 6 // 96 tiles wide internally
+    const val WORLD_CHUNKS_Y = 5 // 80 tiles tall internally
+    const val WORLD_WIDTH = CHUNK_SIZE * WORLD_CHUNKS_X
+    const val WORLD_HEIGHT = CHUNK_SIZE * WORLD_CHUNKS_Y
+    const val ACTIVE_CHUNK_RADIUS = 3
+    const val TILE_PIXEL_SIZE = 44f
+
+    // Territory & Peace/War Rules
+    const val INITIAL_TERRITORY_RADIUS = 12.5f
+    const val PEACE_COMBAT_COOLDOWN_SEC = 5.0f
+    const val MAX_POPULATION_BASE = 14
+    const val HOUSE_POPULATION_BONUS = 6
+
+    // Starting Resources
+    val INITIAL_PLAYER_RESOURCES = ResourceAmounts(
+        food = 260,
+        wood = 280,
+        stone = 180,
+        iron = 100,
+        gold = 120
+    )
+
+    val INITIAL_ENEMY_RESOURCES = ResourceAmounts(
+        food = 240,
+        wood = 260,
+        stone = 160,
+        iron = 90,
+        gold = 100
+    )
+
+    data class ResourceDef(
+        val type: ResourceType,
+        val baseNodeAmount: Int,
+        val carryCapacity: Int,
+        val gatherDurationSec: Float,
+        val renewable: Boolean
+    )
+
+    val RESOURCE_DEFS: Map<ResourceType, ResourceDef> = mapOf(
+        ResourceType.FOOD to ResourceDef(ResourceType.FOOD, 999, 15, 2.2f, true),
+        ResourceType.WOOD to ResourceDef(ResourceType.WOOD, 220, 14, 1.8f, false),
+        ResourceType.STONE to ResourceDef(ResourceType.STONE, 260, 12, 2.2f, false),
+        ResourceType.IRON to ResourceDef(ResourceType.IRON, 220, 10, 2.5f, false),
+        ResourceType.GOLD to ResourceDef(ResourceType.GOLD, 200, 10, 2.7f, false)
+    )
+
+    // Agriculture cycle timing (seconds per stage)
+    const val FARM_PLANT_SEC = 2.8f
+    const val FARM_GROW_1_SEC = 4.2f
+    const val FARM_GROW_2_SEC = 4.2f
+    const val FARM_HARVEST_FOOD = 28
+
+    data class BuildingDef(
+        val type: BuildingType,
+        val sizeTiles: Int,
+        val cost: ResourceAmounts,
+        val buildTimeSec: Float,
+        val maxHp: Float,
+        val visionRadius: Float,
+        val populationBonus: Int = 0,
+        val attackDamage: Float = 0f,
+        val attackRange: Float = 0f,
+        val attackCooldown: Float = 1.6f,
+        val canTrain: List<UnitType> = emptyList(),
+        val upgradeBaseCost: ResourceAmounts = ResourceAmounts(wood = 60, stone = 50, gold = 30)
+    )
+
+    val BUILDING_DEFS: Map<BuildingType, BuildingDef> = mapOf(
+        BuildingType.TOWN_CENTER to BuildingDef(
+            type = BuildingType.TOWN_CENTER,
+            sizeTiles = 3,
+            cost = ResourceAmounts(wood = 220, stone = 180),
+            buildTimeSec = 24f,
+            maxHp = 1400f,
+            visionRadius = 16.5f,
+            populationBonus = 10,
+            canTrain = listOf(UnitType.WORKER),
+            upgradeBaseCost = ResourceAmounts(wood = 140, stone = 140, gold = 80)
+        ),
+        BuildingType.HOUSE to BuildingDef(
+            type = BuildingType.HOUSE,
+            sizeTiles = 2,
+            cost = ResourceAmounts(wood = 45, stone = 15),
+            buildTimeSec = 6f,
+            maxHp = 260f,
+            visionRadius = 6f,
+            populationBonus = HOUSE_POPULATION_BONUS,
+            upgradeBaseCost = ResourceAmounts(wood = 50, stone = 30)
+        ),
+        BuildingType.STORAGE to BuildingDef(
+            type = BuildingType.STORAGE,
+            sizeTiles = 2,
+            cost = ResourceAmounts(wood = 60, stone = 40),
+            buildTimeSec = 8f,
+            maxHp = 380f,
+            visionRadius = 7f,
+            upgradeBaseCost = ResourceAmounts(wood = 60, stone = 45, iron = 20)
+        ),
+        BuildingType.FARM to BuildingDef(
+            type = BuildingType.FARM,
+            sizeTiles = 2,
+            cost = ResourceAmounts(wood = 50),
+            buildTimeSec = 5.5f,
+            maxHp = 180f,
+            visionRadius = 5f,
+            upgradeBaseCost = ResourceAmounts(wood = 50, gold = 25)
+        ),
+        BuildingType.BARRACKS to BuildingDef(
+            type = BuildingType.BARRACKS,
+            sizeTiles = 3,
+            cost = ResourceAmounts(wood = 95, stone = 60, iron = 20),
+            buildTimeSec = 10f,
+            maxHp = 540f,
+            visionRadius = 8f,
+            canTrain = listOf(UnitType.INFANTRY, UnitType.ARCHER, UnitType.DEMOLITION),
+            upgradeBaseCost = ResourceAmounts(wood = 80, stone = 70, iron = 45, gold = 40)
+        ),
+        BuildingType.TOWER to BuildingDef(
+            type = BuildingType.TOWER,
+            sizeTiles = 2,
+            cost = ResourceAmounts(wood = 45, stone = 90, iron = 20),
+            buildTimeSec = 9f,
+            maxHp = 620f,
+            visionRadius = 11f,
+            attackDamage = 20f,
+            attackRange = 7.8f,
+            attackCooldown = 1.35f,
+            upgradeBaseCost = ResourceAmounts(stone = 85, iron = 40, gold = 40)
+        ),
+        BuildingType.ROC_NEST to BuildingDef(
+            type = BuildingType.ROC_NEST,
+            sizeTiles = 3,
+            cost = ResourceAmounts(wood = 130, stone = 90, gold = 60),
+            buildTimeSec = 12f,
+            maxHp = 680f,
+            visionRadius = 10f,
+            upgradeBaseCost = ResourceAmounts(wood = 100, stone = 80, gold = 80)
+        )
+    )
+
+    data class UnitDef(
+        val type: UnitType,
+        val cost: ResourceAmounts,
+        val trainTimeSec: Float,
+        val maxHp: Float,
+        val speed: Float,
+        val attackDamage: Float,
+        val attackRange: Float,
+        val attackCooldown: Float,
+        val armor: Float,
+        val visionRadius: Float,
+        val buildingBonusMultiplier: Float = 1f
+    )
+
+    val UNIT_DEFS: Map<UnitType, UnitDef> = mapOf(
+        UnitType.WORKER to UnitDef(
+            type = UnitType.WORKER,
+            cost = ResourceAmounts(food = 40),
+            trainTimeSec = 4.5f,
+            maxHp = 65f,
+            speed = 2.65f,
+            attackDamage = 4f,
+            attackRange = 1.15f,
+            attackCooldown = 1.5f,
+            armor = 0f,
+            visionRadius = 6.5f
+        ),
+        UnitType.INFANTRY to UnitDef(
+            type = UnitType.INFANTRY,
+            cost = ResourceAmounts(food = 45, iron = 15, gold = 10),
+            trainTimeSec = 5.5f,
+            maxHp = 135f,
+            speed = 2.75f,
+            attackDamage = 15f,
+            attackRange = 1.3f,
+            attackCooldown = 1.1f,
+            armor = 3f,
+            visionRadius = 7.5f
+        ),
+        UnitType.ARCHER to UnitDef(
+            type = UnitType.ARCHER,
+            cost = ResourceAmounts(food = 40, wood = 35, gold = 15),
+            trainTimeSec = 6.0f,
+            maxHp = 90f,
+            speed = 2.6f,
+            attackDamage = 14f,
+            attackRange = 5.6f,
+            attackCooldown = 1.45f,
+            armor = 1f,
+            visionRadius = 9.0f
+        ),
+        UnitType.DEMOLITION to UnitDef(
+            type = UnitType.DEMOLITION,
+            cost = ResourceAmounts(food = 45, wood = 40, iron = 35, gold = 25),
+            trainTimeSec = 8.0f,
+            maxHp = 155f,
+            speed = 2.15f,
+            attackDamage = 24f,
+            attackRange = 1.65f,
+            attackCooldown = 1.85f,
+            armor = 2f,
+            visionRadius = 7.0f,
+            buildingBonusMultiplier = 3.2f
+        )
+    )
+
+    // Mythical Roc progression (Levels 1-5) — configurable!
+    val ROC_SPEED_BY_LEVEL = listOf(4.2f, 5.4f, 6.8f, 8.4f, 10.2f)
+    val ROC_CAPACITY_BY_LEVEL = listOf(20, 50, 100, 200, 500)
+    val ROC_VISION_BY_LEVEL = listOf(10.5f, 13.5f, 17.0f, 21.0f, 26.0f)
+    val ROC_DEPLOY_INTERVAL_BY_LEVEL = listOf(2.4f, 1.8f, 1.3f, 0.9f, 0.55f)
+
+    data class ResearchDef(
+        val type: ResearchType,
+        val maxLevel: Int,
+        val baseCost: ResourceAmounts,
+        val descriptionAr: String
+    )
+
+    val RESEARCH_DEFS: Map<ResearchType, ResearchDef> = mapOf(
+        ResearchType.WORKER_EFFICIENCY to ResearchDef(
+            ResearchType.WORKER_EFFICIENCY, 3,
+            ResourceAmounts(food = 70, wood = 50, gold = 35),
+            "+20% سرعة جمع وحمل العمال"
+        ),
+        ResearchType.AGRICULTURE_YIELD to ResearchDef(
+            ResearchType.AGRICULTURE_YIELD, 3,
+            ResourceAmounts(food = 60, wood = 65, gold = 30),
+            "+25% محصول المزارع وسرعة النمو"
+        ),
+        ResearchType.UNIT_ATTACK to ResearchDef(
+            ResearchType.UNIT_ATTACK, 3,
+            ResourceAmounts(iron = 55, gold = 45),
+            "+20% ضرر الهجوم للوحدات"
+        ),
+        ResearchType.UNIT_ARMOR to ResearchDef(
+            ResearchType.UNIT_ARMOR, 3,
+            ResourceAmounts(stone = 50, iron = 60, gold = 40),
+            "+2 دروع لكل وحدة عسكرية"
+        ),
+        ResearchType.UNIT_SPEED to ResearchDef(
+            ResearchType.UNIT_SPEED, 3,
+            ResourceAmounts(food = 75, gold = 50),
+            "+12% سرعة حركة الجيش"
+        ),
+        ResearchType.ROC_FLIGHT_SPEED to ResearchDef(
+            ResearchType.ROC_FLIGHT_SPEED, 4,
+            ResourceAmounts(food = 80, wood = 80, gold = 70),
+            "يرقي سرعة طيران الرخ (المستوى 1–5)"
+        ),
+        ResearchType.ROC_CAPACITY to ResearchDef(
+            ResearchType.ROC_CAPACITY, 4,
+            ResourceAmounts(wood = 110, stone = 60, gold = 90),
+            "يرفع سعة حمل الجيش: 20 ← 50 ← 100 ← 200 ← 500"
+        ),
+        ResearchType.ROC_VISION to ResearchDef(
+            ResearchType.ROC_VISION, 4,
+            ResourceAmounts(wood = 70, gold = 80),
+            "يوسّع مدى الرؤية الجوية للرخ"
+        ),
+        ResearchType.ROC_DEPLOY_SPEED to ResearchDef(
+            ResearchType.ROC_DEPLOY_SPEED, 4,
+            ResourceAmounts(iron = 50, gold = 85),
+            "يُسرّع وتيرة الإنزال الجوي للأمواج"
+        )
+    )
+
+    fun researchCost(type: ResearchType, currentLevel: Int): ResourceAmounts {
+        val base = RESEARCH_DEFS[type]?.baseCost ?: return ResourceAmounts()
+        val mult = 1f + currentLevel * 0.65f
+        return base.scale(mult)
+    }
+
+    data class AIDifficultyParams(
+        val decisionIntervalSec: Float,
+        val gatherBonus: Float,
+        val minArmyBeforeWar: Int,
+        val attackIntervalSec: Float,
+        val maxWorkers: Int
+    )
+
+    val AI_DIFFICULTY: Map<GameDifficulty, AIDifficultyParams> = mapOf(
+        GameDifficulty.EASY to AIDifficultyParams(4.5f, 0.8f, 9, 175f, 5),
+        GameDifficulty.NORMAL to AIDifficultyParams(3.0f, 1.0f, 6, 125f, 7),
+        GameDifficulty.HARD to AIDifficultyParams(2.0f, 1.25f, 5, 90f, 9)
+    )
+}

@@ -1,0 +1,6 @@
+{
+  "name": "أجنحة الرخ",
+  "description": "لعبة استراتيجية فورية للهواتف تجمع بين إدارة الموارد والزراعة والحماية الإقليمية ونظام طائر الرخ الأسطوري للإنزال الجوي.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

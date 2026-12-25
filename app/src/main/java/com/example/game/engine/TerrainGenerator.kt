@@ -1,0 +1,148 @@
+package com.example.game.engine
+
+import com.example.game.config.GameConfig
+import com.example.game.model.ResourceNode
+import com.example.game.model.ResourceType
+import com.example.game.model.TerrainType
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.random.Random
+
+class TerrainGenerator(private val seed: Long) {
+
+    private fun hash2(x: Int, y: Int, salt: Long = 0L): Float {
+        var h = (x * 374761393L) xor (y * 668265263L) xor ((seed + salt) * 1274126177L)
+        h = (h xor (h shr 13)) * 1274126177L
+        h = h xor (h shr 16)
+        return ((h and 0x7FFFFFFFL).toFloat() / 0x7FFFFFFFL.toFloat())
+    }
+
+    private fun smoothNoise(x: Float, y: Float, scale: Float, salt: Long): Float {
+        val sx = x / scale
+        val sy = y / scale
+        val x0 = kotlin.math.floor(sx).toInt()
+        val y0 = kotlin.math.floor(sy).toInt()
+        val fx = sx - x0
+        val fy = sy - y0
+        val ux = fx * fx * (3f - 2f * fx)
+        val uy = fy * fy * (3f - 2f * fy)
+
+        val a = hash2(x0, y0, salt)
+        val b = hash2(x0 + 1, y0, salt)
+        val c = hash2(x0, y0 + 1, salt)
+        val d = hash2(x0 + 1, y0 + 1, salt)
+
+        val top = a + (b - a) * ux
+        val bot = c + (d - c) * ux
+        return top + (bot - top) * uy
+    }
+
+    private fun fbm(x: Float, y: Float, salt: Long): Float {
+        return smoothNoise(x, y, 16f, salt) * 0.55f +
+            smoothNoise(x, y, 8f, salt + 31L) * 0.30f +
+            smoothNoise(x, y, 4f, salt + 73L) * 0.15f
+    }
+
+    fun playerHomeCenter(): Pair<Float, Float> = 18f to (GameConfig.WORLD_HEIGHT * 0.5f)
+    fun enemyHomeCenter(): Pair<Float, Float> = (GameConfig.WORLD_WIDTH - 19f) to (GameConfig.WORLD_HEIGHT * 0.5f)
+
+    fun generateTile(tx: Int, ty: Int): TerrainType {
+        val (px, py) = playerHomeCenter()
+        val (ex, ey) = enemyHomeCenter()
+        val distP = hypot(tx - px, ty - py)
+        val distE = hypot(tx - ex, ty - ey)
+
+        // Keep starting kingdoms lush and walkable with clear central building flats
+        if (distP < 9f || distE < 9f) {
+            return if (distP < 5.5f || distE < 5.5f) TerrainType.GRASSLAND
+            else if (fbm(tx.toFloat(), ty.toFloat(), 11L) > 0.58f) TerrainType.AGRICULTURAL
+            else TerrainType.GRASSLAND
+        }
+
+        // Winding central river splitting the map horizontally (with walkable crossing / Roc flying over!)
+        val riverCenterX = GameConfig.WORLD_WIDTH * 0.5f +
+            sin(ty * 0.11f + (seed % 100) * 0.06f) * 6.5f
+        val riverDist = abs(tx - riverCenterX)
+        if (riverDist < 1.9f && abs(ty - GameConfig.WORLD_HEIGHT * 0.5f) > 5.5f) {
+            return TerrainType.RIVER
+        }
+
+        val elev = fbm(tx.toFloat(), ty.toFloat(), 101L)
+        val moist = fbm(tx.toFloat(), ty.toFloat(), 202L)
+
+        return when {
+            elev > 0.78f -> TerrainType.MOUNTAIN
+            elev > 0.67f -> TerrainType.ROCKY
+            elev < 0.24f && moist > 0.54f -> TerrainType.LAKE
+            moist > 0.60f && elev in 0.30f..0.63f -> TerrainType.FOREST
+            moist in 0.45f..0.58f && elev in 0.34f..0.52f -> TerrainType.AGRICULTURAL
+            else -> TerrainType.GRASSLAND
+        }
+    }
+
+    fun generateInitialResources(worldW: Int, worldH: Int): List<ResourceNode> {
+        val nodes = mutableListOf<ResourceNode>()
+        val rng = Random(seed xor 0x5A3CL)
+        var seq = 1
+        val (px, py) = playerHomeCenter()
+        val (ex, ey) = enemyHomeCenter()
+
+        fun addCluster(cx: Int, cy: Int, type: ResourceType, count: Int, spread: Int) {
+            val baseAmt = GameConfig.RESOURCE_DEFS[type]?.baseNodeAmount ?: 200
+            repeat(count) {
+                val tx = (cx + rng.nextInt(-spread, spread + 1)).coerceIn(3, worldW - 4)
+                val ty = (cy + rng.nextInt(-spread, spread + 1)).coerceIn(3, worldH - 4)
+                val tile = generateTile(tx, ty)
+                if (tile.walkable && nodes.none { it.tileX == tx && it.tileY == ty }) {
+                    nodes.add(
+                        ResourceNode(
+                            id = "res_${seq++}",
+                            type = type,
+                            tileX = tx,
+                            tileY = ty,
+                            remaining = baseAmt,
+                            maxAmount = baseAmt
+                        )
+                    )
+                }
+            }
+        }
+
+        // Balanced starting resource pockets around BOTH kingdoms (distributed naturally around edges, not right on top of Town Center)
+        listOf(px.toInt() to py.toInt(), ex.toInt() to ey.toInt()).forEach { (hx, hy) ->
+            val sign = if (hx < worldW / 2) -1 else 1
+            addCluster(hx + sign * 8, hy - 6, ResourceType.WOOD, 5, 2)
+            addCluster(hx + sign * 7, hy + 6, ResourceType.WOOD, 4, 2)
+            addCluster(hx - sign * 8, hy - 7, ResourceType.STONE, 4, 2)
+            addCluster(hx + sign * 9, hy + 2, ResourceType.IRON, 3, 2)
+            addCluster(hx - sign * 7, hy + 8, ResourceType.GOLD, 3, 2)
+        }
+
+        // Rich wild deposits spread across the procedural world (rewarding scouting & Roc exploration)
+        for (i in 0 until 26) {
+            val tx = rng.nextInt(5, worldW - 5)
+            val ty = rng.nextInt(5, worldH - 5)
+            if (hypot(tx - px, ty - py) < 12f || hypot(tx - ex, ty - ey) < 12f) continue
+            val t = generateTile(tx, ty)
+            if (!t.walkable) continue
+            when (t) {
+                TerrainType.FOREST -> addCluster(tx, ty, ResourceType.WOOD, 4, 2)
+                TerrainType.ROCKY -> {
+                    val kind = when (rng.nextInt(3)) {
+                        0 -> ResourceType.STONE
+                        1 -> ResourceType.IRON
+                        else -> ResourceType.GOLD
+                    }
+                    addCluster(tx, ty, kind, 3, 2)
+                }
+                else -> if (rng.nextFloat() < 0.35f) {
+                    val kind = if (rng.nextFloat() < 0.5f) ResourceType.GOLD else ResourceType.IRON
+                    addCluster(tx, ty, kind, 2, 1)
+                }
+            }
+        }
+
+        return nodes
+    }
+}
