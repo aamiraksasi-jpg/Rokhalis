@@ -191,4 +191,249 @@ class RocKingdomsEngineTest {
         assertEquals(exported.units.size, restored.units.size)
         wm.restoreFromState(restored)
     }
+
+    @Test
+    fun resourceSiteUpgradesDepletionAndForestRegeneration() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 2025L)
+        val home = state.playerKingdom.territory
+
+        // Grant ample resources for upgrading
+        state = state.copy(
+            playerKingdom = state.playerKingdom.copy(
+                resources = state.playerKingdom.resources.copy(food = 1500, wood = 1500, stone = 1500, iron = 1500, gold = 1500)
+            )
+        )
+
+        // Find or place a gold mine inside player territory and a wood node inside territory
+        val insideGold = com.example.game.model.ResourceNode(
+            id = "test_gold_inside",
+            type = com.example.game.model.ResourceType.GOLD,
+            tileX = home.centerX.toInt() + 2,
+            tileY = home.centerY.toInt() + 2,
+            remaining = 5,
+            maxAmount = 200,
+            level = 1
+        )
+        val outsideGold = com.example.game.model.ResourceNode(
+            id = "test_gold_outside",
+            type = com.example.game.model.ResourceType.GOLD,
+            tileX = state.enemyKingdom.territory.centerX.toInt(),
+            tileY = state.enemyKingdom.territory.centerY.toInt(),
+            remaining = 200,
+            maxAmount = 200,
+            level = 1
+        )
+        val insideWood = com.example.game.model.ResourceNode(
+            id = "test_wood_inside",
+            type = com.example.game.model.ResourceType.WOOD,
+            tileX = home.centerX.toInt() - 2,
+            tileY = home.centerY.toInt() + 2,
+            remaining = 20,
+            maxAmount = 220,
+            level = 1
+        )
+        state = state.copy(resourceNodes = state.resourceNodes + listOf(insideGold, outsideGold, insideWood))
+
+        // Reject upgrade outside owned territory
+        val afterOutsideAttempt = wm.startResourceSiteUpgrade(state, outsideGold.id)
+        assertFalse(afterOutsideAttempt.resourceNodes.first { it.id == outsideGold.id }.isUpgrading)
+
+        // Upgrade gold mine through levels 1 -> 2 -> 3 -> 4 -> 5
+        for (expectedNext in 2..5) {
+            state = wm.startResourceSiteUpgrade(state, insideGold.id)
+            val upgrading = state.resourceNodes.first { it.id == insideGold.id }
+            assertTrue(upgrading.isUpgrading)
+            val dur = GameConfig.resourceSiteLevelDef(expectedNext).upgradeDurationSec
+            state = wm.resourceManager.updateResourceNodes(state, dur + 0.5f)
+            val upgraded = state.resourceNodes.first { it.id == insideGold.id }
+            assertEquals(expectedNext, upgraded.level)
+            assertFalse(upgraded.isUpgrading)
+            assertEquals(
+                GameConfig.resourceSiteLevelDef(expectedNext).workerCapacity,
+                wm.resourceManager.workerCapacity(upgraded)
+            )
+        }
+
+        // Mineral has finite reserves and becomes depleted when remaining reaches 0
+        val (depletedNodes, taken) = wm.resourceManager.depleteNode(state.resourceNodes, insideGold.id, 10)
+        assertEquals(5, taken)
+        val goldAfter = depletedNodes.first { it.id == insideGold.id }
+        assertEquals(0, goldAfter.remaining)
+        assertTrue(goldAfter.isDepleted)
+
+        // Forest regenerates over time via timed replanting
+        state = state.copy(resourceNodes = depletedNodes)
+        val woodBefore = state.resourceNodes.first { it.id == insideWood.id }.remaining
+        state = wm.resourceManager.updateResourceNodes(state, GameConfig.FOREST_REGEN_INTERVAL_SEC + 0.2f)
+        val woodAfter = state.resourceNodes.first { it.id == insideWood.id }.remaining
+        assertTrue("Wood node should regenerate over time", woodAfter > woodBefore)
+    }
+
+    @Test
+    fun territoryPurchasingFollowsPricingRulesAndInheritsPeaceProtection() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 3030L)
+        state = state.copy(
+            playerKingdom = state.playerKingdom.copy(
+                resources = state.playerKingdom.resources.copy(gold = 20000, wood = 2000, stone = 2000)
+            )
+        )
+
+        // Verify configurable price sequence: 500, 1000, 2000, 4000, 8000
+        assertEquals(listOf(500, 1000, 2000, 4000, 8000), GameConfig.TERRITORY_EXPANSION_PRICES_GOLD)
+        assertEquals(500, GameConfig.nextTerritoryPriceGold(0))
+        assertEquals(1000, GameConfig.nextTerritoryPriceGold(1))
+        assertEquals(2000, GameConfig.nextTerritoryPriceGold(2))
+        assertEquals(4000, GameConfig.nextTerritoryPriceGold(3))
+        assertEquals(8000, GameConfig.nextTerritoryPriceGold(4))
+
+        // Reject disconnected parcel far away
+        val farX = 48f
+        val farY = 40f
+        assertFalse(wm.territoryManager.canPurchaseParcel(state, Faction.PLAYER, farX, farY))
+
+        // Reject enemy-owned parcel
+        val enemyCenter = state.enemyKingdom.territory
+        assertFalse(wm.territoryManager.canPurchaseParcel(state, Faction.PLAYER, enemyCenter.centerX, enemyCenter.centerY))
+
+        // Purchase adjacent valid slot -> deducts 500 gold and expands borders
+        val goldBefore = state.playerKingdom.resources.gold
+        val slots = wm.territoryManager.purchasableAdjacentSlots(state, Faction.PLAYER)
+        assertTrue("Should expose adjacent purchasable slots", slots.isNotEmpty())
+        val firstSlot = slots.first()
+        state = wm.purchasePlayerTerritory(state, firstSlot.centerX, firstSlot.centerY)
+        assertEquals(1, state.playerKingdom.purchasesCount)
+        assertEquals(goldBefore - 500, state.playerKingdom.resources.gold)
+        assertTrue(wm.territoryManager.isInsideKingdom(state, Faction.PLAYER, firstSlot.centerX, firstSlot.centerY))
+
+        // Second purchase costs 1000 gold
+        val nextSlots = wm.territoryManager.purchasableAdjacentSlots(state, Faction.PLAYER)
+        val secondSlot = nextSlots.first()
+        val goldBeforeSecond = state.playerKingdom.resources.gold
+        state = wm.purchasePlayerTerritory(state, secondSlot.centerX, secondSlot.centerY)
+        assertEquals(2, state.playerKingdom.purchasesCount)
+        assertEquals(goldBeforeSecond - 1000, state.playerKingdom.resources.gold)
+
+        // Building placed on purchased territory inherits PEACE protection
+        val newBld = com.example.game.model.Building(
+            id = "bld_purchased",
+            faction = Faction.PLAYER,
+            type = BuildingType.STORAGE,
+            tileX = firstSlot.centerX.toInt(),
+            tileY = firstSlot.centerY.toInt(),
+            sizeTiles = 2,
+            hp = 380f,
+            maxHp = 380f,
+            buildProgress = 1f,
+            isComplete = true
+        )
+        state = state.copy(buildings = state.buildings + newBld)
+        assertTrue(wm.peaceWarManager.isBuildingProtected(state, newBld))
+    }
+
+    @Test
+    fun multipleStorageBuildingsExpandCapacityCapDepositsAndSupportTimedUpgrades() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 4040L)
+        val tc = state.buildings.first { it.faction == Faction.PLAYER && it.type == BuildingType.TOWN_CENTER }
+        val baseCap = wm.resourceManager.storageCapacityPerResource(state, Faction.PLAYER)
+        assertEquals(GameConfig.BASE_TC_STORAGE_CAPACITY, baseCap)
+
+        // Deposit should be capped at baseCap
+        state = wm.resourceManager.addResources(state, Faction.PLAYER, com.example.game.model.ResourceType.WOOD, 10000)
+        assertEquals(baseCap, state.playerKingdom.resources.wood)
+
+        // Add two completed Storage buildings: capacity grows
+        val storageNear = com.example.game.model.Building(
+            id = "storage_near",
+            faction = Faction.PLAYER,
+            type = BuildingType.STORAGE,
+            tileX = tc.tileX + 5,
+            tileY = tc.tileY,
+            sizeTiles = 2,
+            hp = 380f,
+            maxHp = 380f,
+            buildProgress = 1f,
+            isComplete = true,
+            level = 1
+        )
+        val storageFar = storageNear.copy(id = "storage_far", tileX = tc.tileX - 6, tileY = tc.tileY)
+        state = state.copy(
+            buildings = state.buildings + listOf(storageNear, storageFar),
+            playerKingdom = state.playerKingdom.copy(
+                resources = state.playerKingdom.resources.copy(wood = 500, stone = 500, iron = 500, gold = 500)
+            )
+        )
+        val withTwoStoragesCap = wm.resourceManager.storageCapacityPerResource(state, Faction.PLAYER)
+        assertEquals(baseCap + GameConfig.STORAGE_CAPACITY_BY_LEVEL[0] * 2, withTwoStoragesCap)
+
+        // Timed upgrade on storage_near levels 1 -> 2 increases capacity
+        state = wm.upgradePlayerBuilding(state, "storage_near")
+        val upgradingStorage = state.buildings.first { it.id == "storage_near" }
+        assertTrue(upgradingStorage.isUpgrading)
+        state = wm.buildingManager.updateBuildings(state, GameConfig.STORAGE_UPGRADE_DURATION_SEC[0] + 0.5f)
+        val upgradedStorage = state.buildings.first { it.id == "storage_near" }
+        assertEquals(2, upgradedStorage.level)
+        assertFalse(upgradedStorage.isUpgrading)
+        val upgradedCap = wm.resourceManager.storageCapacityPerResource(state, Faction.PLAYER)
+        assertEquals(
+            baseCap + GameConfig.STORAGE_CAPACITY_BY_LEVEL[1] + GameConfig.STORAGE_CAPACITY_BY_LEVEL[0],
+            upgradedCap
+        )
+
+        // Worker carrying resource should target the nearest storage (storage_near) rather than distant TC
+        val worker = UnitEntity(
+            id = "w_carrier",
+            faction = Faction.PLAYER,
+            type = UnitType.WORKER,
+            x = storageNear.centerX + 0.4f,
+            y = storageNear.centerY,
+            hp = 65f,
+            maxHp = 65f,
+            activity = UnitActivity.RETURNING_RESOURCE,
+            carryingType = com.example.game.model.ResourceType.GOLD,
+            carryingAmount = 10
+        )
+        state = state.copy(units = state.units + worker)
+        val goldBefore = state.playerKingdom.resources.gold
+        state = wm.unitManager.updateUnits(state, wm.chunkManager, 0.2f)
+        assertTrue("Worker should deposit into nearby storage immediately", state.playerKingdom.resources.gold > goldBefore)
+    }
+
+    @Test
+    fun idleWorkerDetectionExcludesAllActiveAndFarmCycleWorkers() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 5050L)
+        val home = state.playerKingdom.territory
+
+        val farm = com.example.game.model.Building(
+            id = "farm_active",
+            faction = Faction.PLAYER,
+            type = BuildingType.FARM,
+            tileX = home.centerX.toInt() - 4,
+            tileY = home.centerY.toInt(),
+            sizeTiles = 2,
+            hp = 180f,
+            maxHp = 180f,
+            buildProgress = 1f,
+            isComplete = true,
+            farmState = com.example.game.model.FarmState(stage = CropStage.GROWING_1, assignedWorkerId = "w_farm_wait")
+        )
+        val workers = listOf(
+            UnitEntity("w_idle", Faction.PLAYER, UnitType.WORKER, home.centerX, home.centerY, 65f, 65f, activity = UnitActivity.IDLE),
+            UnitEntity("w_gather", Faction.PLAYER, UnitType.WORKER, home.centerX, home.centerY, 65f, 65f, activity = UnitActivity.GATHERING, targetEntityId = "n1"),
+            UnitEntity("w_build", Faction.PLAYER, UnitType.WORKER, home.centerX, home.centerY, 65f, 65f, activity = UnitActivity.BUILDING, targetEntityId = "b1"),
+            UnitEntity("w_repair", Faction.PLAYER, UnitType.WORKER, home.centerX, home.centerY, 65f, 65f, activity = UnitActivity.REPAIRING, targetEntityId = "b1"),
+            UnitEntity("w_carry", Faction.PLAYER, UnitType.WORKER, home.centerX, home.centerY, 65f, 65f, activity = UnitActivity.RETURNING_RESOURCE, carryingAmount = 10, carryingType = com.example.game.model.ResourceType.WOOD),
+            UnitEntity("w_farm", Faction.PLAYER, UnitType.WORKER, home.centerX, home.centerY, 65f, 65f, activity = UnitActivity.FARMING, targetEntityId = farm.id),
+            UnitEntity("w_move", Faction.PLAYER, UnitType.WORKER, home.centerX, home.centerY, 65f, 65f, activity = UnitActivity.MOVING, targetX = home.centerX + 2f, targetY = home.centerY),
+            UnitEntity("w_farm_wait", Faction.PLAYER, UnitType.WORKER, home.centerX, home.centerY, 65f, 65f, activity = UnitActivity.IDLE),
+            UnitEntity("w_roc", Faction.PLAYER, UnitType.WORKER, home.centerX, home.centerY, 65f, 65f, activity = UnitActivity.LOADED_IN_ROC)
+        )
+        state = state.copy(buildings = state.buildings + farm, units = workers)
+
+        val idle = wm.unitManager.getIdleWorkers(state, Faction.PLAYER)
+        assertEquals(listOf("w_idle"), idle.map { it.id })
+    }
 }

@@ -161,8 +161,15 @@ data class ResourceNode(
     val tileX: Int,
     val tileY: Int,
     val remaining: Int,
-    val maxAmount: Int
-)
+    val maxAmount: Int,
+    val level: Int = 1,
+    val upgradeRemainingSec: Float = 0f,
+    val upgradeTotalSec: Float = 0f,
+    val regenerationTimerSec: Float = 0f,
+    val isDepleted: Boolean = false
+) {
+    val isUpgrading: Boolean get() = upgradeRemainingSec > 0f
+}
 
 @JsonClass(generateAdapter = true)
 data class ChunkCoord(
@@ -210,10 +217,13 @@ data class Building(
     val farmState: FarmState? = null,
     val trainingQueue: List<TrainingOrder> = emptyList(),
     val attackCooldown: Float = 0f,
-    val lastCombatTime: Float = -999f
+    val lastCombatTime: Float = -999f,
+    val upgradeRemainingSec: Float = 0f,
+    val upgradeTotalSec: Float = 0f
 ) {
     val centerX: Float get() = tileX + sizeTiles * 0.5f
     val centerY: Float get() = tileY + sizeTiles * 0.5f
+    val isUpgrading: Boolean get() = upgradeRemainingSec > 0f
 }
 
 enum class UnitActivity {
@@ -222,6 +232,7 @@ enum class UnitActivity {
     GATHERING,
     RETURNING_RESOURCE,
     BUILDING,
+    REPAIRING,
     FARMING,
     ATTACKING,
     LOADED_IN_ROC,
@@ -310,6 +321,8 @@ data class KingdomState(
     val age: HistoricalAge = HistoricalAge.ANCIENT,
     val resources: ResourceAmounts,
     val territory: Territory,
+    val purchasedTerritories: List<Territory> = emptyList(),
+    val purchasesCount: Int = 0,
     val peaceWarState: PeaceWarState = PeaceWarState.PEACE,
     val warDeclaredBySelf: Boolean = false,
     val lastCombatTime: Float = -999f,
@@ -319,6 +332,9 @@ data class KingdomState(
     val defeated: Boolean = false
 ) {
     fun researchLevel(type: ResearchType): Int = researchLevels[type] ?: 0
+    fun allTerritories(): List<Territory> = listOf(territory) + purchasedTerritories
+    fun containsPoint(x: Float, y: Float): Boolean =
+        territory.contains(x, y) || purchasedTerritories.any { it.contains(x, y) }
 }
 
 @JsonClass(generateAdapter = true)
@@ -415,5 +431,6 @@ enum class CommandMode {
     PLACE_BUILDING,
     SET_ROC_DESTINATION,
     SET_DEPLOYMENT_POINT,
-    ORDER_ATTACK_MOVE
+    ORDER_ATTACK_MOVE,
+    BUY_TERRITORY
 }

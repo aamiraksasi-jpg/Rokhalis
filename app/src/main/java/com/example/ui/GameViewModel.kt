@@ -57,7 +57,9 @@ data class HudUiState(
     val camera: CameraState = CameraState(),
     val selectedUnitIds: Set<String> = emptySet(),
     val selectedBuildingId: String? = null,
+    val selectedResourceNodeId: String? = null,
     val selectedRoc: Boolean = false,
+    val idleWorkerCycleIndex: Int = 0,
     val commandMode: CommandMode = CommandMode.NORMAL,
     val pendingBuildingType: BuildingType? = null,
     val activePanel: ActivePanel = ActivePanel.NONE,
@@ -251,6 +253,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 selectedRoc = true,
                 selectedBuildingId = null,
+                selectedResourceNodeId = null,
                 selectedUnitIds = emptySet(),
                 camera = it.camera.copy(centerX = gs.playerRoc.x, centerY = gs.playerRoc.y)
             )
@@ -280,6 +283,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     CommandMode.SET_ROC_DESTINATION -> "انقر على الخريطة لتوجيه طائر الرخ"
                     CommandMode.SET_DEPLOYMENT_POINT -> "انقر على موقع الإنزال الجوي للجيوش"
                     CommandMode.ORDER_ATTACK_MOVE -> "انقر على هدف الهجوم أو الموقع"
+                    CommandMode.BUY_TERRITORY -> {
+                        val price = GameConfig.nextTerritoryPriceGold(_uiState.value.gameState?.playerKingdom?.purchasesCount ?: 0)
+                        "انقر على إحدى القطع الذهبية المجاورة لشرائها ($price ذهب)"
+                    }
                     CommandMode.PLACE_BUILDING -> it.toastAr
                     CommandMode.NORMAL -> null
                 }
@@ -357,24 +364,44 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
 
+            CommandMode.BUY_TERRITORY -> {
+                val slots = worldManager.territoryManager.purchasableAdjacentSlots(gs, Faction.PLAYER)
+                val chosen = slots.minByOrNull { hypot(it.centerX - worldX, it.centerY - worldY) }
+                if (chosen != null && hypot(chosen.centerX - worldX, chosen.centerY - worldY) <= chosen.radius + 1.5f) {
+                    val next = worldManager.purchasePlayerTerritory(gs, chosen.centerX, chosen.centerY)
+                    val bought = next.playerKingdom.purchasesCount > gs.playerKingdom.purchasesCount
+                    _uiState.update {
+                        it.copy(
+                            gameState = next,
+                            commandMode = if (bought) CommandMode.NORMAL else CommandMode.BUY_TERRITORY,
+                            toastAr = next.statusMessageAr
+                        )
+                    }
+                } else {
+                    val next = worldManager.purchasePlayerTerritory(gs, worldX, worldY)
+                    _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+                }
+                return
+            }
+
             CommandMode.NORMAL -> Unit
         }
 
         // 1. Check if tapping on player's Mythical Roc
         if (hypot(worldX - gs.playerRoc.x, worldY - gs.playerRoc.y) < 1.9f) {
             _uiState.update {
-                it.copy(selectedRoc = true, selectedBuildingId = null, selectedUnitIds = emptySet())
+                it.copy(selectedRoc = true, selectedBuildingId = null, selectedResourceNodeId = null, selectedUnitIds = emptySet())
             }
             return
         }
 
-        // 2. If units are currently selected, tapping a resource node or farm assigns workers; tapping an enemy attacks; tapping ground moves
+        // 2. If units are currently selected, tapping a resource node or farm assigns workers; damaged friendly building repairs; enemy attacks; ground moves
         if (st.selectedUnitIds.isNotEmpty()) {
             val clickedNode = gs.resourceNodes.find { hypot(it.tileX + 0.5f - worldX, it.tileY + 0.5f - worldY) < 1.15f }
             val hasWorkers = gs.units.any { it.id in st.selectedUnitIds && it.type == UnitType.WORKER }
             if (clickedNode != null && hasWorkers) {
                 val next = worldManager.unitManager.issueGatherOrder(gs, st.selectedUnitIds, clickedNode.id)
-                _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+                _uiState.update { it.copy(gameState = next, selectedResourceNodeId = clickedNode.id, toastAr = next.statusMessageAr) }
                 return
             }
 
@@ -387,6 +414,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val workerId = gs.units.first { it.id in st.selectedUnitIds && it.type == UnitType.WORKER }.id
                 val next = worldManager.agricultureManager.assignWorkerToFarm(gs, workerId, clickedFarm.id)
                 _uiState.update { it.copy(gameState = next, toastAr = "تم تعيين عامل للزراعة والحصاد") }
+                return
+            }
+
+            val damagedFriendly = gs.buildings.find {
+                it.faction == Faction.PLAYER && it.isComplete && it.hp < it.maxHp &&
+                    worldX in (it.tileX.toFloat())..(it.tileX + it.sizeTiles.toFloat()) &&
+                    worldY in (it.tileY.toFloat())..(it.tileY + it.sizeTiles.toFloat())
+            }
+            if (damagedFriendly != null && hasWorkers) {
+                val next = worldManager.unitManager.issueRepairOrder(gs, st.selectedUnitIds, damagedFriendly.id)
+                _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
                 return
             }
 
@@ -419,7 +457,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (clickedUnit != null) {
             _uiState.update {
-                it.copy(selectedUnitIds = setOf(clickedUnit.id), selectedBuildingId = null, selectedRoc = false)
+                it.copy(selectedUnitIds = setOf(clickedUnit.id), selectedBuildingId = null, selectedResourceNodeId = null, selectedRoc = false)
             }
             return
         }
@@ -432,17 +470,26 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (clickedBld != null) {
             _uiState.update {
-                it.copy(selectedBuildingId = clickedBld.id, selectedUnitIds = emptySet(), selectedRoc = false)
+                it.copy(selectedBuildingId = clickedBld.id, selectedResourceNodeId = null, selectedUnitIds = emptySet(), selectedRoc = false)
             }
             return
         }
 
-        // 5. If units were selected and user tapped open terrain -> issue move order!
+        // 5. Select resource site (gold mine, iron mine, stone quarry, woodcutting center) to inspect & upgrade
+        val clickedNodeInfo = gs.resourceNodes.find { hypot(it.tileX + 0.5f - worldX, it.tileY + 0.5f - worldY) < 1.15f }
+        if (clickedNodeInfo != null) {
+            _uiState.update {
+                it.copy(selectedResourceNodeId = clickedNodeInfo.id, selectedBuildingId = null, selectedUnitIds = emptySet(), selectedRoc = false)
+            }
+            return
+        }
+
+        // 6. If units were selected and user tapped open terrain -> issue move order!
         if (st.selectedUnitIds.isNotEmpty()) {
             val next = worldManager.unitManager.issueMoveOrder(gs, st.selectedUnitIds, worldX, worldY)
             _uiState.update { it.copy(gameState = next) }
         } else {
-            _uiState.update { it.copy(selectedBuildingId = null, selectedRoc = false) }
+            _uiState.update { it.copy(selectedBuildingId = null, selectedResourceNodeId = null, selectedRoc = false) }
         }
     }
 
@@ -479,6 +526,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 selectedUnitIds = ids,
                 selectedBuildingId = null,
+                selectedResourceNodeId = null,
                 selectedRoc = false,
                 toastAr = if (ids.isEmpty()) "لا توجد قوات عسكرية متاحة" else "تم تحديد كامل الجيش (${ids.size})"
             )
@@ -492,8 +540,53 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             .map { it.id }
             .toSet()
         _uiState.update {
-            it.copy(selectedUnitIds = ids, selectedBuildingId = null, selectedRoc = false, toastAr = "تم تحديد جميع العمال (${ids.size})")
+            it.copy(
+                selectedUnitIds = ids,
+                selectedBuildingId = null,
+                selectedResourceNodeId = null,
+                selectedRoc = false,
+                toastAr = "تم تحديد جميع العمال (${ids.size})"
+            )
         }
+    }
+
+    fun selectNextIdleWorker() {
+        val gs = _uiState.value.gameState ?: return
+        val idle = worldManager.unitManager.getIdleWorkers(gs, Faction.PLAYER)
+        if (idle.isEmpty()) {
+            showToast("لا يوجد عمال غير نشطين حالياً")
+            return
+        }
+        val idx = _uiState.value.idleWorkerCycleIndex % idle.size
+        val worker = idle[idx]
+        _uiState.update {
+            it.copy(
+                selectedUnitIds = setOf(worker.id),
+                selectedBuildingId = null,
+                selectedResourceNodeId = null,
+                selectedRoc = false,
+                idleWorkerCycleIndex = (idx + 1) % idle.size,
+                camera = it.camera.copy(centerX = worker.x, centerY = worker.y),
+                toastAr = "عامل غير نشط (${idx + 1}/${idle.size})"
+            )
+        }
+    }
+
+    fun upgradeResourceSite(nodeId: String) {
+        val gs = _uiState.value.gameState ?: return
+        val next = worldManager.startResourceSiteUpgrade(gs, nodeId)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun assignIdleWorkerToSite(nodeId: String) {
+        val gs = _uiState.value.gameState ?: return
+        val idle = worldManager.unitManager.getIdleWorkers(gs, Faction.PLAYER).firstOrNull()
+        if (idle == null) {
+            showToast("لا يوجد عامل غير نشط متاح حالياً")
+            return
+        }
+        val next = worldManager.unitManager.issueGatherOrder(gs, setOf(idle.id), nodeId)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
     }
 
     fun trainUnit(buildingId: String, type: UnitType) {
@@ -566,9 +659,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun autoAssignWorkerToFarm(farmId: String) {
         val gs = _uiState.value.gameState ?: return
-        val worker = gs.units.firstOrNull {
-            it.faction == Faction.PLAYER && it.type == UnitType.WORKER && it.activity == UnitActivity.IDLE
-        } ?: gs.units.firstOrNull { it.faction == Faction.PLAYER && it.type == UnitType.WORKER }
+        val worker = worldManager.unitManager.getIdleWorkers(gs, Faction.PLAYER).firstOrNull()
+            ?: gs.units.firstOrNull { it.faction == Faction.PLAYER && it.type == UnitType.WORKER }
         if (worker != null) {
             val next = worldManager.agricultureManager.assignWorkerToFarm(gs, worker.id, farmId)
             _uiState.update { it.copy(gameState = next, toastAr = "تم إرسال عامل للعمل في المزرعة") }
@@ -576,7 +668,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearSelection() {
-        _uiState.update { it.copy(selectedUnitIds = emptySet(), selectedBuildingId = null, selectedRoc = false) }
+        _uiState.update {
+            it.copy(selectedUnitIds = emptySet(), selectedBuildingId = null, selectedResourceNodeId = null, selectedRoc = false)
+        }
     }
 
     fun dismissToast() {

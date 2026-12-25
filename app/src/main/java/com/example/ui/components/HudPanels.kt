@@ -29,8 +29,10 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Science
@@ -77,6 +79,8 @@ import com.example.game.model.PeaceWarState
 import com.example.game.model.ResearchCategory
 import com.example.game.model.ResearchType
 import com.example.game.model.ResourceAmounts
+import com.example.game.model.ResourceNode
+import com.example.game.model.ResourceType
 import com.example.game.model.TerrainType
 import com.example.game.model.UnitType
 import com.example.ui.CameraState
@@ -107,6 +111,7 @@ import java.util.Locale
 fun TopResourceHud(
     gameState: GameState,
     popUsed: Int,
+    storageCap: Int,
     outsideMilitaryCount: Int,
     simSpeed: Float,
     isPaused: Boolean,
@@ -143,7 +148,7 @@ fun TopResourceHud(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // 5 Resources + Population
+                // 5 Resources + Storage Capacity + Population
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -153,6 +158,14 @@ fun TopResourceHud(
                     ResourceBadge("🪨", "${res.stone}", Color(0xFFCFD8DC))
                     ResourceBadge("⚔", "${res.iron}", Color(0xFFB0BEC5))
                     ResourceBadge("🪙", "${res.gold}", RoyalGold)
+                    Surface(color = SlateSurface, shape = RoundedCornerShape(8.dp)) {
+                        Text(
+                            "سعة: $storageCap",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedSand,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
                     Surface(color = SlateSurface, shape = RoundedCornerShape(8.dp)) {
                         Row(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
@@ -287,17 +300,21 @@ fun MinimapPanel(
                 }
             }
 
-            // Kingdom territory dots
-            drawCircle(
-                LapisPlayer.copy(alpha = 0.35f),
-                radius = gameState.playerKingdom.territory.radius * sx,
-                center = Offset(gameState.playerKingdom.territory.centerX * sx, gameState.playerKingdom.territory.centerY * sy)
-            )
-            drawCircle(
-                CrimsonEnemy.copy(alpha = 0.35f),
-                radius = gameState.enemyKingdom.territory.radius * sx,
-                center = Offset(gameState.enemyKingdom.territory.centerX * sx, gameState.enemyKingdom.territory.centerY * sy)
-            )
+            // All kingdom territories (including purchased expansions)
+            gameState.playerKingdom.allTerritories().forEach { t ->
+                drawCircle(
+                    LapisPlayer.copy(alpha = 0.35f),
+                    radius = t.radius * sx,
+                    center = Offset(t.centerX * sx, t.centerY * sy)
+                )
+            }
+            gameState.enemyKingdom.allTerritories().forEach { t ->
+                drawCircle(
+                    CrimsonEnemy.copy(alpha = 0.35f),
+                    radius = t.radius * sx,
+                    center = Offset(t.centerX * sx, t.centerY * sy)
+                )
+            }
 
             // Buildings
             gameState.buildings.forEach { b ->
@@ -330,8 +347,55 @@ fun MinimapPanel(
 }
 
 @Composable
+fun IdleWorkersButton(
+    idleCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val active = idleCount > 0
+    val accent = if (active) BrightGold else MutedSand
+    Surface(
+        onClick = onClick,
+        color = if (active) ObsidianPanel else ObsidianPanel.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.2.dp, if (active) BrightGold else BronzeEdge.copy(alpha = 0.55f)),
+        modifier = modifier
+            .height(48.dp)
+            .testTag("idle_workers_btn")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(Icons.Default.PersonSearch, contentDescription = "العمال غير النشطين", tint = accent, modifier = Modifier.size(18.dp))
+            Text(
+                "العمال غير النشطين",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (active) ParchmentText else MutedSand,
+                fontWeight = FontWeight.Bold
+            )
+            Surface(
+                color = if (active) RoyalGold else SlateSurface,
+                shape = CircleShape
+            ) {
+                Text(
+                    "$idleCount",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (active) ObsidianSolid else MutedSand,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun BottomCommandBar(
+    nextLandPriceGold: Int,
     onOpenBuild: () -> Unit,
+    onBuyTerritory: () -> Unit,
     onOpenResearch: () -> Unit,
     onOpenRoc: () -> Unit,
     onSelectAllMilitary: () -> Unit,
@@ -354,6 +418,7 @@ fun BottomCommandBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             CmdChip("بناء", Icons.Default.Build, RoyalGold, "cmd_build_btn", onOpenBuild)
+            CmdChip("شراء أرض ($nextLandPriceGold)", Icons.Default.Map, BrightGold, "cmd_buy_territory_btn", onBuyTerritory)
             CmdChip("أبحاث", Icons.Default.Science, LapisGlow, "cmd_research_btn", onOpenResearch)
             CmdChip("الرخ", Icons.Default.FlightTakeoff, SkyRocGlow, "cmd_roc_btn") {
                 onFocusRoc()
@@ -379,11 +444,14 @@ private fun CmdChip(
         color = SlateSurface,
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
-        modifier = Modifier.testTag(tag)
+        modifier = Modifier
+            .height(48.dp)
+            .testTag(tag)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
             Text(label, style = MaterialTheme.typography.labelSmall, color = ParchmentText)
@@ -395,6 +463,7 @@ private fun CmdChip(
 fun BuildingSelectionCard(
     building: Building,
     gameState: GameState,
+    storageCapPerResource: Int,
     onTrain: (UnitType) -> Unit,
     onUpgrade: () -> Unit,
     onAssignFarmer: () -> Unit,
@@ -402,16 +471,20 @@ fun BuildingSelectionCard(
     onClose: () -> Unit
 ) {
     val def = GameConfig.BUILDING_DEFS[building.type]
+    val maxLevel = if (building.type == BuildingType.STORAGE) 5 else 3
     Surface(
         color = ObsidianPanel,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.5.dp, BronzeEdge),
-        modifier = Modifier.widthIn(max = 310.dp).padding(6.dp)
+        modifier = Modifier
+            .widthIn(max = 320.dp)
+            .padding(6.dp)
+            .testTag("building_info_card")
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    Text("${building.type.labelAr} (م${building.level})", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                    Text("${building.type.labelAr} (المستوى ${building.level}/$maxLevel)", style = MaterialTheme.typography.titleMedium, color = BrightGold)
                     Text("الصحة: ${building.hp.toInt()}/${building.maxHp.toInt()}", style = MaterialTheme.typography.labelSmall, color = MutedSand)
                 }
                 IconButton(onClick = onClose) {
@@ -423,6 +496,28 @@ fun BuildingSelectionCard(
                 Text("قيد الإنشاء: ${(building.buildProgress * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium, color = SkyRocGlow)
                 LinearProgressIndicator(progress = { building.buildProgress }, modifier = Modifier.fillMaxWidth(), color = RoyalGold)
             } else {
+                // Storage building info panel (levels 1-5, capacity, kingdom total, timed upgrade)
+                if (building.type == BuildingType.STORAGE || building.type == BuildingType.TOWN_CENTER) {
+                    val ownCap = if (building.type == BuildingType.STORAGE) {
+                        val idx = (building.level - 1).coerceIn(0, GameConfig.STORAGE_CAPACITY_BY_LEVEL.lastIndex)
+                        GameConfig.STORAGE_CAPACITY_BY_LEVEL[idx]
+                    } else {
+                        GameConfig.BASE_TC_STORAGE_CAPACITY * building.level
+                    }
+                    val res = gameState.playerKingdom.resources
+                    Surface(color = SlateSurface, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("سعة هذا المبنى لكل مورد: $ownCap", style = MaterialTheme.typography.labelSmall, color = BrightGold)
+                            Text("السعة الإجمالية للمملكة: $storageCapPerResource لكل مورد", style = MaterialTheme.typography.labelSmall, color = EmeraldPeace)
+                            Text(
+                                "المخزون: غذاء ${res.food} • خشب ${res.wood} • حجر ${res.stone} • حديد ${res.iron} • ذهب ${res.gold}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSand
+                            )
+                        }
+                    }
+                }
+
                 // Farm real crop cycle panel
                 if (building.type == BuildingType.FARM) {
                     val fs = building.farmState
@@ -437,7 +532,7 @@ fun BuildingSelectionCard(
                     Button(
                         onClick = onAssignFarmer,
                         colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = ObsidianSolid),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("assign_farmer_btn")
                     ) { Text("تعيين عامل للزراعة والحصاد") }
                 }
 
@@ -481,18 +576,149 @@ fun BuildingSelectionCard(
                     LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth(), color = LapisGlow)
                 }
 
-                if (building.level < 3) {
+                if (building.isUpgrading && building.upgradeTotalSec > 0f) {
+                    val pct = 1f - (building.upgradeRemainingSec / building.upgradeTotalSec).coerceIn(0f, 1f)
+                    Text(
+                        "جاري الترقية إلى م${building.level + 1}: متبقي ${building.upgradeRemainingSec.toInt()}ث",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SkyRocGlow
+                    )
+                    LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth(), color = SkyRocGlow)
+                } else if (building.level < maxLevel) {
                     val upCost = def?.upgradeBaseCost?.scale(1f + (building.level - 1) * 0.7f) ?: ResourceAmounts()
+                    val durationText = if (building.type == BuildingType.STORAGE) {
+                        val durIdx = (building.level - 1).coerceIn(0, GameConfig.STORAGE_UPGRADE_DURATION_SEC.lastIndex)
+                        " • ${GameConfig.STORAGE_UPGRADE_DURATION_SEC[durIdx].toInt()}ث"
+                    } else ""
                     OutlinedButton(
                         onClick = onUpgrade,
                         enabled = gameState.playerKingdom.resources.canAfford(upCost),
                         border = BorderStroke(1.dp, BronzeEdge),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("upgrade_building_btn")
                     ) {
                         Icon(Icons.Default.Upgrade, contentDescription = null, tint = BrightGold, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("ترقية (${upCost.wood}خ ${upCost.stone}ح ${upCost.gold}ذ)", color = ParchmentText, style = MaterialTheme.typography.labelSmall)
+                        val costParts = buildString {
+                            append("ترقية (")
+                            append("${upCost.wood}خ ${upCost.stone}ح")
+                            if (upCost.iron > 0) append(" ${upCost.iron}حد")
+                            if (upCost.gold > 0) append(" ${upCost.gold}ذ")
+                            append(")$durationText")
+                        }
+                        Text(costParts, color = ParchmentText, style = MaterialTheme.typography.labelSmall)
                     }
+                } else if (building.type == BuildingType.STORAGE) {
+                    Text("وصل المخزن إلى الحد الأقصى (المستوى 5)", style = MaterialTheme.typography.labelSmall, color = EmeraldPeace)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ResourceSiteInfoCard(
+    node: ResourceNode,
+    siteNameAr: String,
+    assignedWorkers: Int,
+    insideOwnedTerritory: Boolean,
+    gameState: GameState,
+    onUpgrade: () -> Unit,
+    onAssignWorker: () -> Unit,
+    onClose: () -> Unit
+) {
+    val curDef = GameConfig.resourceSiteLevelDef(node.level)
+    val nextDef = if (node.level < 5) GameConfig.resourceSiteLevelDef(node.level + 1) else null
+    val speedPct = (curDef.productionSpeedMult * 100).toInt()
+    val effPct = (curDef.extractionEfficiency * 100).toInt()
+
+    Surface(
+        color = ObsidianPanel,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.5.dp, BrightGold.copy(alpha = 0.85f)),
+        modifier = Modifier
+            .widthIn(max = 325.dp)
+            .padding(6.dp)
+            .testTag("resource_site_info_card")
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("$siteNameAr (المستوى ${node.level}/5)", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                    val reserveText = when {
+                        node.isDepleted -> "الاحتياطي: مستنفد بالكامل"
+                        node.type == ResourceType.WOOD -> "الاحتياطي: ${node.remaining}/${node.maxAmount} (يتجدد تلقائياً بالغرس)"
+                        else -> "الاحتياطي المتبقي: ${node.remaining}/${node.maxAmount}"
+                    }
+                    Text(
+                        reserveText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (node.isDepleted) CrimsonEnemy else if (node.type == ResourceType.WOOD) EmeraldPeace else ParchmentText
+                    )
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = ParchmentText)
+                }
+            }
+
+            Surface(color = SlateSurface, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("الإنتاج والسرعة: $speedPct% • كفاءة الاستخراج: $effPct%", style = MaterialTheme.typography.labelSmall, color = BrightGold)
+                    Text("سعة العمال: $assignedWorkers / ${curDef.workerCapacity}", style = MaterialTheme.typography.labelSmall, color = LapisGlow)
+                    if (!insideOwnedTerritory) {
+                        Text("خارج حدود مملكتك — اشترِ الأرض المجاورة للترقية", style = MaterialTheme.typography.labelSmall, color = AmberReturning)
+                    }
+                }
+            }
+
+            if (node.isUpgrading && node.upgradeTotalSec > 0f) {
+                val pct = 1f - (node.upgradeRemainingSec / node.upgradeTotalSec).coerceIn(0f, 1f)
+                Text(
+                    "جاري الترقية إلى م${node.level + 1}: متبقي ${node.upgradeRemainingSec.toInt()}ث",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SkyRocGlow
+                )
+                LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth(), color = SkyRocGlow)
+            } else if (nextDef != null && !node.isDepleted) {
+                val cost = nextDef.upgradeCost
+                val affordable = gameState.playerKingdom.resources.canAfford(cost) && insideOwnedTerritory
+                Text(
+                    "تكلفة الترقية لم${nextDef.level}: ${cost.wood}خ • ${cost.stone}ح • ${cost.iron}حد • ${cost.gold}ذ (${nextDef.upgradeDurationSec.toInt()}ث)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MutedSand
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = onUpgrade,
+                        enabled = affordable,
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = ObsidianSolid),
+                        modifier = Modifier.weight(1f).testTag("upgrade_resource_site_btn")
+                    ) {
+                        Icon(Icons.Default.Upgrade, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("ترقية الموقع", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onAssignWorker,
+                        enabled = assignedWorkers < curDef.workerCapacity,
+                        border = BorderStroke(1.dp, EmeraldPeace),
+                        modifier = Modifier.weight(1f).testTag("assign_worker_site_btn")
+                    ) {
+                        Text("إرسال عامل", color = EmeraldPeace, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else if (node.level >= 5 && !node.isDepleted) {
+                Text("وصل الموقع إلى المستوى الأقصى (5/5)", style = MaterialTheme.typography.labelSmall, color = EmeraldPeace)
+                OutlinedButton(
+                    onClick = onAssignWorker,
+                    enabled = assignedWorkers < curDef.workerCapacity,
+                    border = BorderStroke(1.dp, EmeraldPeace),
+                    modifier = Modifier.fillMaxWidth().testTag("assign_worker_site_btn")
+                ) {
+                    Text("إرسال عامل للموقع", color = EmeraldPeace, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -787,6 +1013,7 @@ fun CommandModeBanner(mode: CommandMode, onCancel: () -> Unit) {
         CommandMode.SET_ROC_DESTINATION -> "انقر لتوجيه طائر الرخ في السماء"
         CommandMode.SET_DEPLOYMENT_POINT -> "انقر على موقع الإنزال الجوي للجيوش"
         CommandMode.ORDER_ATTACK_MOVE -> "انقر على هدف الهجوم"
+        CommandMode.BUY_TERRITORY -> "انقر على قطعة أرض ذهبية ملاصقة لشرائها وتوسيع حدودك"
         CommandMode.NORMAL -> return
     }
     Surface(

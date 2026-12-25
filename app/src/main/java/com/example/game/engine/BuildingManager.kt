@@ -130,12 +130,25 @@ class BuildingManager(
 
     fun upgradeBuilding(state: GameState, faction: Faction, buildingId: String): GameState {
         val b = state.buildings.find { it.id == buildingId && it.faction == faction && it.isComplete } ?: return state
-        if (b.level >= 3) return state
+        val maxLvl = if (b.type == BuildingType.STORAGE) 5 else 3
+        if (b.level >= maxLvl || b.isUpgrading) return state
         val def = GameConfig.BUILDING_DEFS[b.type] ?: return state
         val cost = def.upgradeBaseCost.scale(1f + (b.level - 1) * 0.7f)
         val spent = resourceManager.trySpend(state, faction, cost) ?: return if (faction == Faction.PLAYER) {
             state.copy(statusMessageAr = "الموارد غير كافية لترقية ${b.type.labelAr}")
         } else state
+
+        if (b.type == BuildingType.STORAGE) {
+            val durIdx = (b.level - 1).coerceIn(0, GameConfig.STORAGE_UPGRADE_DURATION_SEC.lastIndex)
+            val dur = GameConfig.STORAGE_UPGRADE_DURATION_SEC[durIdx]
+            val updated = spent.buildings.map {
+                if (it.id == buildingId) it.copy(upgradeRemainingSec = dur, upgradeTotalSec = dur) else it
+            }
+            return spent.copy(
+                buildings = updated,
+                statusMessageAr = if (faction == Faction.PLAYER) "بدأت ترقية المخزن للمستوى ${b.level + 1}" else spent.statusMessageAr
+            )
+        }
 
         val updated = spent.buildings.map {
             if (it.id == buildingId) {
@@ -190,7 +203,24 @@ class BuildingManager(
                 }
             }
 
-            updatedBuildings.add(b.copy(trainingQueue = queue, attackCooldown = (b.attackCooldown - dt).coerceAtLeast(0f)))
+            var curB = b
+            if (curB.upgradeRemainingSec > 0f) {
+                val uRem = (curB.upgradeRemainingSec - dt).coerceAtLeast(0f)
+                curB = if (uRem <= 0f) {
+                    val newMaxHp = curB.maxHp * 1.22f
+                    curB.copy(
+                        level = curB.level + 1,
+                        maxHp = newMaxHp,
+                        hp = minOf(newMaxHp, curB.hp + newMaxHp * 0.3f),
+                        upgradeRemainingSec = 0f,
+                        upgradeTotalSec = 0f
+                    )
+                } else {
+                    curB.copy(upgradeRemainingSec = uRem)
+                }
+            }
+
+            updatedBuildings.add(curB.copy(trainingQueue = queue, attackCooldown = (curB.attackCooldown - dt).coerceAtLeast(0f)))
         }
 
         val playerPop = recalcPopCap(updatedBuildings, Faction.PLAYER)

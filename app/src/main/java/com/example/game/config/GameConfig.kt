@@ -19,9 +19,45 @@ object GameConfig {
 
     // Territory & Peace/War Rules
     const val INITIAL_TERRITORY_RADIUS = 12.5f
+    const val PURCHASED_TERRITORY_RADIUS = 8.5f
+    val TERRITORY_EXPANSION_PRICES_GOLD = listOf(500, 1000, 2000, 4000, 8000)
     const val PEACE_COMBAT_COOLDOWN_SEC = 5.0f
     const val MAX_POPULATION_BASE = 14
     const val HOUSE_POPULATION_BONUS = 6
+
+    // Storage capacity configuration (per resource type)
+    const val BASE_TC_STORAGE_CAPACITY = 750
+    val STORAGE_CAPACITY_BY_LEVEL = listOf(600, 1100, 1800, 2700, 3800)
+    val STORAGE_UPGRADE_DURATION_SEC = listOf(8f, 12f, 16f, 22f)
+
+    // Timed forest regeneration (woodcutting sites only)
+    const val FOREST_REGEN_INTERVAL_SEC = 9.0f
+    const val FOREST_REGEN_AMOUNT = 14
+
+    data class ResourceSiteLevelDef(
+        val level: Int,
+        val productionSpeedMult: Float,
+        val workerCapacity: Int,
+        val extractionEfficiency: Float,
+        val upgradeCost: ResourceAmounts,
+        val upgradeDurationSec: Float
+    )
+
+    val RESOURCE_SITE_LEVELS: List<ResourceSiteLevelDef> = listOf(
+        ResourceSiteLevelDef(1, 1.00f, 2, 1.00f, ResourceAmounts(), 0f),
+        ResourceSiteLevelDef(2, 1.30f, 3, 1.25f, ResourceAmounts(wood = 60, stone = 40, gold = 30), 6f),
+        ResourceSiteLevelDef(3, 1.65f, 4, 1.55f, ResourceAmounts(wood = 110, stone = 85, iron = 30, gold = 75), 10f),
+        ResourceSiteLevelDef(4, 2.05f, 5, 1.90f, ResourceAmounts(wood = 180, stone = 140, iron = 75, gold = 150), 15f),
+        ResourceSiteLevelDef(5, 2.50f, 6, 2.30f, ResourceAmounts(wood = 260, stone = 210, iron = 120, gold = 280), 22f)
+    )
+
+    fun resourceSiteLevelDef(level: Int): ResourceSiteLevelDef =
+        RESOURCE_SITE_LEVELS[(level - 1).coerceIn(0, RESOURCE_SITE_LEVELS.lastIndex)]
+
+    fun nextTerritoryPriceGold(purchasesCount: Int): Int {
+        val idx = purchasesCount.coerceIn(0, TERRITORY_EXPANSION_PRICES_GOLD.lastIndex)
+        return TERRITORY_EXPANSION_PRICES_GOLD[idx]
+    }
 
     // Starting Resources
     val INITIAL_PLAYER_RESOURCES = ResourceAmounts(
@@ -106,7 +142,7 @@ object GameConfig {
             buildTimeSec = 8f,
             maxHp = 380f,
             visionRadius = 7f,
-            upgradeBaseCost = ResourceAmounts(wood = 60, stone = 45, iron = 20)
+            upgradeBaseCost = ResourceAmounts(wood = 70, stone = 55, iron = 25, gold = 35)
         ),
         BuildingType.FARM to BuildingDef(
             type = BuildingType.FARM,

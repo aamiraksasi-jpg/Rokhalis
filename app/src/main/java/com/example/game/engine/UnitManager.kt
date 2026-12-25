@@ -10,7 +10,6 @@ import com.example.game.model.ResourceType
 import com.example.game.model.UnitActivity
 import com.example.game.model.UnitEntity
 import com.example.game.model.UnitType
-import com.example.game.model.Vec2
 import com.example.game.model.VisualEffect
 import kotlin.math.hypot
 
@@ -21,6 +20,29 @@ class UnitManager(
     private val territoryManager: TerritoryManager
 ) {
 
+    /**
+     * Strict idle worker detection:
+     * A worker is NOT idle if gathering, building, repairing, transporting resources,
+     * farming, moving toward an assigned task, loaded in Roc, or assigned to any active farm cycle.
+     */
+    fun getIdleWorkers(state: GameState, faction: Faction = Faction.PLAYER): List<UnitEntity> {
+        val activeFarmWorkers = state.buildings
+            .filter { it.faction == faction && it.type == BuildingType.FARM && it.isComplete }
+            .mapNotNull { it.farmState?.assignedWorkerId }
+            .toSet()
+
+        return state.units.filter { u ->
+            u.faction == faction &&
+                u.type == UnitType.WORKER &&
+                u.activity == UnitActivity.IDLE &&
+                u.carryingAmount == 0 &&
+                u.targetEntityId == null &&
+                u.targetX == null &&
+                u.targetY == null &&
+                u.id !in activeFarmWorkers
+        }
+    }
+
     fun updateUnits(state: GameState, chunks: ChunkManager, dt: Float): GameState {
         var nodes = state.resourceNodes
         val buildings = state.buildings.toMutableList()
@@ -29,10 +51,23 @@ class UnitManager(
         var seq = state.nextEntitySeq
         var nextPlayerRes = state.playerKingdom.resources
         var nextEnemyRes = state.enemyKingdom.resources
+        val playerCap = resourceManager.storageCapacityPerResource(state, Faction.PLAYER)
+        val enemyCap = resourceManager.storageCapacityPerResource(state, Faction.ENEMY)
 
-        fun deposit(faction: Faction, type: ResourceType, amount: Int) {
-            if (faction == Faction.PLAYER) nextPlayerRes = nextPlayerRes.withAdded(type, amount)
-            else nextEnemyRes = nextEnemyRes.withAdded(type, amount)
+        fun deposit(faction: Faction, type: ResourceType, amount: Int): Int {
+            return if (faction == Faction.PLAYER) {
+                val cur = nextPlayerRes[type]
+                val nextVal = (cur + amount).coerceAtMost(playerCap)
+                val added = (nextVal - cur).coerceAtLeast(0)
+                nextPlayerRes = nextPlayerRes.withAdded(type, added)
+                added
+            } else {
+                val cur = nextEnemyRes[type]
+                val nextVal = (cur + amount).coerceAtMost(enemyCap)
+                val added = (nextVal - cur).coerceAtLeast(0)
+                nextEnemyRes = nextEnemyRes.withAdded(type, added)
+                added
+            }
         }
 
         for (i in units.indices) {
@@ -51,7 +86,6 @@ class UnitManager(
 
             when (u.activity) {
                 UnitActivity.IDLE -> {
-                    // Check if standing inside home territory
                     val outside = !territoryManager.isInsideKingdom(state, u.faction, u.x, u.y)
                     u = u.copy(isDeployedOutside = outside)
                 }
@@ -75,7 +109,6 @@ class UnitManager(
                 }
 
                 UnitActivity.ATTACKING -> {
-                    // Move toward attack target if out of range
                     val tx = u.targetX
                     val ty = u.targetY
                     if (tx != null && ty != null) {
@@ -87,10 +120,24 @@ class UnitManager(
                     u = u.copy(isDeployedOutside = !territoryManager.isInsideKingdom(state, u.faction, u.x, u.y))
                 }
 
+                UnitActivity.REPAIRING -> {
+                    val bIdx = buildings.indexOfFirst { it.id == u.targetEntityId && it.isComplete && it.hp < it.maxHp }
+                    if (bIdx < 0) {
+                        u = u.copy(activity = UnitActivity.IDLE, targetEntityId = null, targetX = null, targetY = null)
+                    } else {
+                        val b = buildings[bIdx]
+                        val dist = hypot(b.centerX - u.x, b.centerY - u.y)
+                        if (dist > b.sizeTiles * 0.65f + 0.9f) {
+                            u = moveAlongTarget(u.copy(targetX = b.centerX, targetY = b.centerY), chunks, moveSpeed, dt)
+                        } else {
+                            buildings[bIdx] = b.copy(hp = (b.hp + dt * 22f * gatherMult).coerceAtMost(b.maxHp))
+                        }
+                    }
+                }
+
                 UnitActivity.BUILDING -> {
                     val bIdx = buildings.indexOfFirst { it.id == u.targetEntityId && !it.isComplete }
                     if (bIdx < 0) {
-                        // If worker just finished a farm, start farming it automatically!
                         val builtFarm = buildings.find { it.id == u.targetEntityId && it.type == BuildingType.FARM }
                         u = if (builtFarm != null) {
                             val bFIdx = buildings.indexOfFirst { it.id == builtFarm.id }
@@ -141,9 +188,8 @@ class UnitManager(
 
                 UnitActivity.GATHERING -> {
                     val node = nodes.find { it.id == u.targetEntityId }
-                    if (node == null) {
-                        // Try finding another nearby node of the last gathered type
-                        val fallback = resourceManager.nearestNode(nodes, u.carryingType, u.x, u.y)
+                    if (node == null || node.isDepleted || node.remaining <= 0) {
+                        val fallback = resourceManager.nearestNode(nodes, u.carryingType ?: node?.type, u.x, u.y)
                         u = if (fallback != null && hypot(fallback.tileX + 0.5f - u.x, fallback.tileY + 0.5f - u.y) < 18f) {
                             u.copy(targetEntityId = fallback.id, targetX = fallback.tileX + 0.5f, targetY = fallback.tileY + 0.5f, path = emptyList())
                         } else {
@@ -157,13 +203,14 @@ class UnitManager(
                             u = moveAlongTarget(u.copy(targetX = nx, targetY = ny), chunks, moveSpeed, dt)
                         } else {
                             val rDef = GameConfig.RESOURCE_DEFS[node.type]
-                            val dur = (rDef?.gatherDurationSec ?: 2.2f) / gatherMult
+                            val siteDef = GameConfig.resourceSiteLevelDef(node.level)
+                            val dur = (rDef?.gatherDurationSec ?: 2.2f) / (gatherMult * siteDef.productionSpeedMult)
                             val timer = u.gatherTimer + dt
                             if (timer >= dur) {
-                                val takeAmt = ((rDef?.carryCapacity ?: 12) * carryBonus).toInt()
+                                val takeAmt = ((rDef?.carryCapacity ?: 12) * carryBonus * siteDef.extractionEfficiency).toInt()
                                 val (newNodes, taken) = resourceManager.depleteNode(nodes, node.id, takeAmt)
                                 nodes = newNodes
-                                val storage = agricultureManager.findNearestStorage(buildings, u.faction, u.x, u.y)
+                                val storage = findNearestReachableStorage(buildings, chunks, u.faction, u.x, u.y)
                                 effects.add(VisualEffect("fx_${seq++}", FxKind.GATHER_SPARK, nx, ny, 0.45f, 0.45f))
                                 u = u.copy(
                                     gatherTimer = 0f,
@@ -182,7 +229,7 @@ class UnitManager(
                 }
 
                 UnitActivity.RETURNING_RESOURCE -> {
-                    val storage = agricultureManager.findNearestStorage(buildings, u.faction, u.x, u.y)
+                    val storage = findNearestReachableStorage(buildings, chunks, u.faction, u.x, u.y)
                     if (storage == null) {
                         u = u.copy(activity = UnitActivity.IDLE)
                     } else {
@@ -193,7 +240,8 @@ class UnitManager(
                             val cType = u.carryingType
                             val cAmt = u.carryingAmount
                             if (cType != null && cAmt > 0) {
-                                deposit(u.faction, cType, cAmt)
+                                val added = deposit(u.faction, cType, cAmt)
+                                val popText = if (added > 0) "+$added ${cType.labelAr}" else "المخزن ممتلئ"
                                 effects.add(
                                     VisualEffect(
                                         id = "fx_${seq++}",
@@ -202,13 +250,12 @@ class UnitManager(
                                         y = storage.centerY - 0.8f,
                                         life = 0.85f,
                                         maxLife = 0.85f,
-                                        label = "+$cAmt ${cType.labelAr}"
+                                        label = popText
                                     )
                                 )
                             }
-                            // Decide whether to return to assigned farm or resource node
                             val farmTarget = buildings.find { it.id == u.targetEntityId && it.type == BuildingType.FARM }
-                            val nodeTarget = nodes.find { it.id == u.targetEntityId }
+                            val nodeTarget = nodes.find { it.id == u.targetEntityId && !it.isDepleted && it.remaining > 0 }
                             u = when {
                                 farmTarget != null -> u.copy(
                                     carryingAmount = 0,
@@ -250,7 +297,6 @@ class UnitManager(
             units[i] = u
         }
 
-        // Light unit separation so armies read crisply instead of stacking on a single pixel
         applySoftSeparation(units, state.worldWidth, state.worldHeight)
 
         return state.copy(
@@ -262,6 +308,34 @@ class UnitManager(
             playerKingdom = state.playerKingdom.copy(resources = nextPlayerRes),
             enemyKingdom = state.enemyKingdom.copy(resources = nextEnemyRes)
         )
+    }
+
+    /**
+     * Picks the nearest completed Storage/TownCenter that is walkable and reachable by pathfinding.
+     */
+    private fun findNearestReachableStorage(
+        buildings: List<com.example.game.model.Building>,
+        chunks: ChunkManager,
+        faction: Faction,
+        x: Float,
+        y: Float
+    ): com.example.game.model.Building? {
+        val candidates = buildings
+            .filter {
+                it.faction == faction && it.isComplete &&
+                    (it.type == BuildingType.STORAGE || it.type == BuildingType.TOWN_CENTER)
+            }
+            .sortedBy {
+                val dx = it.centerX - x
+                val dy = it.centerY - y
+                dx * dx + dy * dy
+            }
+        if (candidates.size <= 1) return candidates.firstOrNull()
+        // Verify reachability for nearest candidates; fall back cleanly to closest if path search capped
+        return candidates.firstOrNull { b ->
+            val path = pathfindingManager.findPath(chunks, x, y, b.centerX, b.centerY, maxNodes = 160)
+            path.isNotEmpty()
+        } ?: candidates.firstOrNull()
     }
 
     private fun moveAlongTarget(u: UnitEntity, chunks: ChunkManager, speed: Float, dt: Float): UnitEntity {
@@ -320,9 +394,10 @@ class UnitManager(
                 val dy = a.y - b.y
                 val d2 = dx * dx + dy * dy
                 if (d2 in 0.0001f..0.42f) {
-                    val push = (0.65f - kotlin.math.sqrt(d2)) * 0.08f
-                    px += (dx / kotlin.math.sqrt(d2)) * push
-                    py += (dy / kotlin.math.sqrt(d2)) * push
+                    val sq = kotlin.math.sqrt(d2)
+                    val push = (0.65f - sq) * 0.08f
+                    px += (dx / sq) * push
+                    py += (dy / sq) * push
                 }
             }
             if (px != 0f || py != 0f) {
@@ -352,10 +427,39 @@ class UnitManager(
         return state.copy(units = updated)
     }
 
-    fun issueGatherOrder(state: GameState, workerIds: Set<String>, nodeId: String): GameState {
-        val node = state.resourceNodes.find { it.id == nodeId } ?: return state
+    fun issueRepairOrder(state: GameState, workerIds: Set<String>, buildingId: String): GameState {
+        val b = state.buildings.find { it.id == buildingId && it.isComplete && it.hp < it.maxHp } ?: return state
         val updated = state.units.map { u ->
             if (u.id in workerIds && u.type == UnitType.WORKER && u.activity != UnitActivity.LOADED_IN_ROC) {
+                u.copy(
+                    activity = UnitActivity.REPAIRING,
+                    targetEntityId = buildingId,
+                    targetX = b.centerX,
+                    targetY = b.centerY,
+                    path = emptyList()
+                )
+            } else u
+        }
+        return state.copy(units = updated, statusMessageAr = "تم إرسال العمال لإصلاح ${b.type.labelAr}")
+    }
+
+    fun issueGatherOrder(state: GameState, workerIds: Set<String>, nodeId: String): GameState {
+        val node = state.resourceNodes.find { it.id == nodeId } ?: return state
+        if (node.isDepleted || node.remaining <= 0) {
+            return state.copy(statusMessageAr = "هذا المورد استُنفد بالكامل")
+        }
+        val cap = resourceManager.workerCapacity(node)
+        val already = resourceManager.assignedWorkersCount(state, nodeId)
+        var slotsLeft = (cap - already).coerceAtLeast(0)
+        if (slotsLeft == 0) {
+            return state.copy(statusMessageAr = "بلغ الموقع سعة العمال القصوى ($already/$cap) — رقِّ الموقع لزيادة السعة!")
+        }
+
+        val updated = state.units.map { u ->
+            if (slotsLeft > 0 && u.id in workerIds && u.type == UnitType.WORKER && u.activity != UnitActivity.LOADED_IN_ROC) {
+                val alreadyHere = u.targetEntityId == nodeId &&
+                    (u.activity == UnitActivity.GATHERING || u.activity == UnitActivity.RETURNING_RESOURCE)
+                if (!alreadyHere) slotsLeft--
                 u.copy(
                     activity = UnitActivity.GATHERING,
                     targetEntityId = nodeId,
@@ -365,7 +469,7 @@ class UnitManager(
                 )
             } else u
         }
-        return state.copy(units = updated, statusMessageAr = "تم إرسال العمال لجمع ${node.type.labelAr}")
+        return state.copy(units = updated, statusMessageAr = "تم إرسال العمال إلى ${resourceManager.siteNameAr(node.type)}")
     }
 
     fun issueAttackOrder(state: GameState, unitIds: Set<String>, targetId: String, tx: Float, ty: Float): GameState {

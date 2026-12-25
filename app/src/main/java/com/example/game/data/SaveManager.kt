@@ -15,7 +15,9 @@ class SaveManager(context: Context) {
         context.applicationContext,
         RocGameDatabase::class.java,
         "roc_kingdoms_saves.db"
-    ).fallbackToDestructiveMigration().build()
+    )
+        .addMigrations(RocGameDatabase.MIGRATION_1_2)
+        .build()
 
     private val dao: SaveSlotDao = database.saveSlotDao()
 
@@ -39,7 +41,8 @@ class SaveManager(context: Context) {
                     difficultyName = state.difficulty.labelAr,
                     peaceStateName = state.playerKingdom.peaceWarState.labelAr,
                     playerUnitsCount = state.units.count { it.faction == com.example.game.model.Faction.PLAYER },
-                    payloadJson = json
+                    payloadJson = json,
+                    territoryCount = state.playerKingdom.allTerritories().size
                 )
                 dao.upsertSlot(entity)
             }

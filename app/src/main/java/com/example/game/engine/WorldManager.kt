@@ -189,6 +189,7 @@ class WorldManager {
 
         var next = state.copy(elapsedTime = state.elapsedTime + safeDt)
         next = buildingManager.updateBuildings(next, safeDt)
+        next = resourceManager.updateResourceNodes(next, safeDt)
         next = agricultureManager.updateFarms(next, safeDt)
         next = unitManager.updateUnits(next, chunkManager, safeDt)
         next = RocManager.updateRocs(next, safeDt)
@@ -211,4 +212,10 @@ class WorldManager {
 
     fun upgradePlayerBuilding(state: GameState, buildingId: String): GameState =
         buildingManager.upgradeBuilding(state, Faction.PLAYER, buildingId)
+
+    fun startResourceSiteUpgrade(state: GameState, nodeId: String): GameState =
+        resourceManager.startSiteUpgrade(state, Faction.PLAYER, nodeId)
+
+    fun purchasePlayerTerritory(state: GameState, centerX: Float, centerY: Float): GameState =
+        territoryManager.purchaseTerritory(state, resourceManager, Faction.PLAYER, centerX, centerY)
 }

@@ -19,9 +19,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.example.game.config.GameConfig
 import com.example.game.data.SaveSlotEntity
 import com.example.game.engine.WorldManager
 import com.example.game.model.CommandMode
@@ -34,9 +36,11 @@ import com.example.ui.components.BottomCommandBar
 import com.example.ui.components.BuildMenuPanel
 import com.example.ui.components.BuildingSelectionCard
 import com.example.ui.components.CommandModeBanner
+import com.example.ui.components.IdleWorkersButton
 import com.example.ui.components.MinimapPanel
 import com.example.ui.components.PauseMenuPanel
 import com.example.ui.components.ResearchMenuPanel
+import com.example.ui.components.ResourceSiteInfoCard
 import com.example.ui.components.RocCommandPanel
 import com.example.ui.components.SaveLoadPanel
 import com.example.ui.components.SettingsPanel
@@ -60,8 +64,23 @@ fun GameScreen(
 ) {
     val gameState = uiState.gameState ?: return
     val popUsed = worldManager.buildingManager.populationUsed(gameState, Faction.PLAYER)
+    val storageCap = worldManager.resourceManager.storageCapacityPerResource(gameState, Faction.PLAYER)
+    val idleWorkersCount = worldManager.unitManager.getIdleWorkers(gameState, Faction.PLAYER).size
+    val nextLandPrice = GameConfig.nextTerritoryPriceGold(gameState.playerKingdom.purchasesCount)
     val outsideCount = worldManager.peaceWarManager.countDeployedUnitsOutside(gameState, Faction.PLAYER)
     val selectedBuilding = gameState.buildings.find { it.id == uiState.selectedBuildingId }
+    val selectedResourceNode = uiState.selectedResourceNodeId?.let { id ->
+        gameState.resourceNodes.find { it.id == id }
+    }
+    val purchasableSlots = remember(
+        gameState.playerKingdom,
+        gameState.enemyKingdom,
+        uiState.commandMode
+    ) {
+        if (uiState.commandMode == CommandMode.BUY_TERRITORY) {
+            worldManager.territoryManager.purchasableAdjacentSlots(gameState, Faction.PLAYER)
+        } else emptyList()
+    }
 
     BackHandler {
         when {
@@ -79,9 +98,11 @@ fun GameScreen(
             camera = uiState.camera,
             selectedUnitIds = uiState.selectedUnitIds,
             selectedBuildingId = uiState.selectedBuildingId,
+            selectedResourceNodeId = uiState.selectedResourceNodeId,
             selectedRoc = uiState.selectedRoc,
             commandMode = uiState.commandMode,
             pendingBuildingType = uiState.pendingBuildingType,
+            purchasableSlots = purchasableSlots,
             onPan = { dx, dy -> viewModel.panCamera(dx, dy) },
             onZoom = { scale -> viewModel.zoomCamera(scale) },
             onTapWorld = { wx, wy -> viewModel.handleWorldTap(wx, wy) },
@@ -106,6 +127,7 @@ fun GameScreen(
                 TopResourceHud(
                     gameState = gameState,
                     popUsed = popUsed,
+                    storageCap = storageCap,
                     outsideMilitaryCount = outsideCount,
                     simSpeed = uiState.simSpeed,
                     isPaused = uiState.isPaused,
@@ -120,6 +142,13 @@ fun GameScreen(
                         viewModel.setSimSpeed(next)
                     },
                     onPause = { viewModel.togglePause() }
+                )
+
+                // Always-visible Idle Workers detection & cycling button
+                IdleWorkersButton(
+                    idleCount = idleWorkersCount,
+                    onClick = { viewModel.selectNextIdleWorker() },
+                    modifier = Modifier.align(Alignment.Start)
                 )
 
                 // Active command mode instruction banner
@@ -160,7 +189,9 @@ fun GameScreen(
 
             // BOTTOM-CENTER: Quick one-handed RTS Command Bar
             BottomCommandBar(
+                nextLandPriceGold = nextLandPrice,
                 onOpenBuild = { viewModel.setPanel(ActivePanel.BUILD) },
+                onBuyTerritory = { viewModel.setCommandMode(CommandMode.BUY_TERRITORY) },
                 onOpenResearch = { viewModel.setPanel(ActivePanel.RESEARCH) },
                 onOpenRoc = { viewModel.setPanel(ActivePanel.ROC) },
                 onSelectAllMilitary = { viewModel.selectAllMilitary() },
@@ -170,7 +201,7 @@ fun GameScreen(
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
 
-            // BOTTOM-START: Contextual Selection Card (building / farm / unit group / Roc)
+            // BOTTOM-START: Contextual Selection Card (building / resource site / unit group / Roc)
             if (uiState.activePanel == ActivePanel.NONE) {
                 Box(
                     modifier = Modifier
@@ -181,10 +212,24 @@ fun GameScreen(
                         selectedBuilding != null -> BuildingSelectionCard(
                             building = selectedBuilding,
                             gameState = gameState,
+                            storageCapPerResource = storageCap,
                             onTrain = { uType -> viewModel.trainUnit(selectedBuilding.id, uType) },
                             onUpgrade = { viewModel.upgradeBuilding(selectedBuilding.id) },
                             onAssignFarmer = { viewModel.autoAssignWorkerToFarm(selectedBuilding.id) },
                             onOpenRocPanel = { viewModel.setPanel(ActivePanel.ROC) },
+                            onClose = { viewModel.clearSelection() }
+                        )
+                        selectedResourceNode != null -> ResourceSiteInfoCard(
+                            node = selectedResourceNode,
+                            siteNameAr = worldManager.resourceManager.siteNameAr(selectedResourceNode.type),
+                            assignedWorkers = worldManager.resourceManager.assignedWorkersCount(gameState, selectedResourceNode.id),
+                            insideOwnedTerritory = gameState.playerKingdom.containsPoint(
+                                selectedResourceNode.tileX + 0.5f,
+                                selectedResourceNode.tileY + 0.5f
+                            ),
+                            gameState = gameState,
+                            onUpgrade = { viewModel.upgradeResourceSite(selectedResourceNode.id) },
+                            onAssignWorker = { viewModel.assignIdleWorkerToSite(selectedResourceNode.id) },
                             onClose = { viewModel.clearSelection() }
                         )
                         uiState.selectedUnitIds.isNotEmpty() -> {

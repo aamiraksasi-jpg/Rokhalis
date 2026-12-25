@@ -138,8 +138,17 @@ class AgricultureManager {
                 (it.farmState?.assignedWorkerId == null)
         } ?: return state
 
+        val assignedFarmWorkers = state.buildings
+            .filter { it.faction == faction && it.type == BuildingType.FARM }
+            .mapNotNull { it.farmState?.assignedWorkerId }
+            .toSet()
+
         val idleWorker = state.units.firstOrNull {
-            it.faction == faction && it.type == UnitType.WORKER && it.activity == UnitActivity.IDLE
+            it.faction == faction && it.type == UnitType.WORKER &&
+                it.activity == UnitActivity.IDLE &&
+                it.targetEntityId == null &&
+                it.carryingAmount == 0 &&
+                it.id !in assignedFarmWorkers
         } ?: return state
 
         return assignWorkerToFarm(state, idleWorker.id, unmanned.id)

@@ -196,7 +196,7 @@ class DeploymentManager(
                     lx = snapped.first
                     ly = snapped.second
                 }
-                val isOutside = !state.kingdom(faction).territory.contains(lx, ly)
+                val isOutside = !state.kingdom(faction).containsPoint(lx, ly)
                 u.copy(
                     x = lx,
                     y = ly,
@@ -279,7 +279,7 @@ class DeploymentManager(
                     x = rx,
                     y = ry,
                     activity = UnitActivity.IDLE,
-                    isDeployedOutside = !state.kingdom(faction).territory.contains(rx, ry),
+                    isDeployedOutside = !state.kingdom(faction).containsPoint(rx, ry),
                     path = emptyList()
                 )
             } else u

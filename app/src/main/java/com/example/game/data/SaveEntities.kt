@@ -8,6 +8,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "save_slots")
@@ -19,7 +21,8 @@ data class SaveSlotEntity(
     val difficultyName: String,
     val peaceStateName: String,
     val playerUnitsCount: Int,
-    val payloadJson: String
+    val payloadJson: String,
+    val territoryCount: Int = 1
 )
 
 @Dao
@@ -37,7 +40,15 @@ interface SaveSlotDao {
     suspend fun deleteSlot(slotId: String)
 }
 
-@Database(entities = [SaveSlotEntity::class], version = 1, exportSchema = false)
+@Database(entities = [SaveSlotEntity::class], version = 2, exportSchema = false)
 abstract class RocGameDatabase : RoomDatabase() {
     abstract fun saveSlotDao(): SaveSlotDao
+
+    companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE save_slots ADD COLUMN territoryCount INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+    }
 }
