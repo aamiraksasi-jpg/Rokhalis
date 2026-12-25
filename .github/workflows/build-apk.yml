@@ -19,8 +19,18 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure pre-installed Android SDK
+        run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          CMDLINE_BIN="$SDK_DIR/cmdline-tools/latest/bin"
+          if [ -d "$CMDLINE_BIN" ]; then
+            echo "$CMDLINE_BIN" >> "$GITHUB_PATH"
+            export PATH="$CMDLINE_BIN:$PATH"
+          fi
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-37" || sdkmanager "platform-tools"
 
       - name: Prepare debug keystore
         run: |
