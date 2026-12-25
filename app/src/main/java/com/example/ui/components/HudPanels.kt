@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
@@ -76,6 +77,7 @@ import com.example.game.model.GameState
 import com.example.game.model.GraphicsSettings
 import com.example.game.model.HistoricalAge
 import com.example.game.model.PeaceWarState
+import com.example.game.model.RallyPointTargetType
 import com.example.game.model.ResearchCategory
 import com.example.game.model.ResearchType
 import com.example.game.model.ResourceAmounts
@@ -113,6 +115,7 @@ fun TopResourceHud(
     popUsed: Int,
     storageCap: Int,
     outsideMilitaryCount: Int,
+    peaceCooldownSec: Int = 0,
     simSpeed: Float,
     isPaused: Boolean,
     onDeclareWar: () -> Unit,
@@ -148,7 +151,7 @@ fun TopResourceHud(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // 5 Resources + Storage Capacity + Population
+                // 7 Resources + Storage Capacity + Population
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -157,6 +160,8 @@ fun TopResourceHud(
                     ResourceBadge("🪵", "${res.wood}", Color(0xFFD7A86E))
                     ResourceBadge("🪨", "${res.stone}", Color(0xFFCFD8DC))
                     ResourceBadge("⚔", "${res.iron}", Color(0xFFB0BEC5))
+                    ResourceBadge("🟠", "${res.copper}", Color(0xFFF2A66B))
+                    ResourceBadge("⬛", "${res.coal}", Color(0xFF9EA7B3))
                     ResourceBadge("🪙", "${res.gold}", RoyalGold)
                     Surface(color = SlateSurface, shape = RoundedCornerShape(8.dp)) {
                         Text(
@@ -209,9 +214,19 @@ fun TopResourceHud(
                             tint = statusColor,
                             modifier = Modifier.size(14.dp)
                         )
-                        val label = if (peaceState == PeaceWarState.RETURNING_TO_PEACE && outsideMilitaryCount > 0) {
-                            "عودة ($outsideMilitaryCount بالخارج)"
-                        } else peaceState.labelAr
+                        val label = when {
+                            peaceState == PeaceWarState.PEACE -> "سلام • إعلان الحرب"
+                            peaceState == PeaceWarState.WAR && peaceCooldownSec > 0 -> "حرب • هدنة بعد ${peaceCooldownSec}ث"
+                            peaceState == PeaceWarState.WAR -> "حرب نشطة • طلب سلام"
+                            peaceState == PeaceWarState.RETURNING_TO_PEACE -> {
+                                val parts = buildList {
+                                    if (outsideMilitaryCount > 0) add("$outsideMilitaryCount بالخارج")
+                                    if (peaceCooldownSec > 0) add("${peaceCooldownSec}ث")
+                                }
+                                if (parts.isNotEmpty()) "عودة للسلام (${parts.joinToString(" • ")})" else "استعادة السلام..."
+                            }
+                            else -> peaceState.labelAr
+                        }
                         Text(label, style = MaterialTheme.typography.labelSmall, color = statusColor, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -468,6 +483,8 @@ fun BuildingSelectionCard(
     onUpgrade: () -> Unit,
     onAssignFarmer: () -> Unit,
     onOpenRocPanel: () -> Unit,
+    onSetRallyPoint: () -> Unit = {},
+    onClearRallyPoint: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val def = GameConfig.BUILDING_DEFS[building.type]
@@ -515,7 +532,7 @@ fun BuildingSelectionCard(
                             Text("سعة هذا المبنى لكل مورد: $ownCap", style = MaterialTheme.typography.labelSmall, color = BrightGold)
                             Text("السعة الإجمالية للمملكة: $storageCapPerResource لكل مورد", style = MaterialTheme.typography.labelSmall, color = EmeraldPeace)
                             Text(
-                                "المخزون: غذاء ${res.food} • خشب ${res.wood} • حجر ${res.stone} • حديد ${res.iron} • ذهب ${res.gold}",
+                                "المخزون: غذاء ${res.food} • خشب ${res.wood} • حجر ${res.stone} • حديد ${res.iron} • نحاس ${res.copper} • فحم ${res.coal} • ذهب ${res.gold}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MutedSand
                             )
@@ -550,6 +567,64 @@ fun BuildingSelectionCard(
                     ) {
                         Icon(Icons.Default.FlightTakeoff, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
                         Text("فتح قيادة طائر الرخ")
+                    }
+                }
+
+                // Rally Point controls (Town Center & Barracks)
+                if (building.type == BuildingType.TOWN_CENTER || building.type == BuildingType.BARRACKS) {
+                    val rally = building.rallyPoint
+                    val rallyTargetDesc = if (rally != null) {
+                        when (rally.targetType) {
+                            RallyPointTargetType.FOREST -> "غابة (جمع خشب)"
+                            RallyPointTargetType.RESOURCE -> {
+                                val nodeType = gameState.resourceNodes.find { it.id == rally.targetEntityId }?.type
+                                nodeType?.let { "موقع ${it.labelAr}" } ?: "موقع موارد"
+                            }
+                            RallyPointTargetType.FARM -> "مزرعة (عمل زراعي)"
+                            RallyPointTargetType.GROUND -> "أرض خالية (${rally.x.toInt()}، ${rally.y.toInt()})"
+                        }
+                    } else "غير محددة"
+
+                    Surface(color = SlateSurface, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(
+                                "نقطة التجمع: $rallyTargetDesc",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (rally != null) LapisGlow else MutedSand
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Button(
+                                    onClick = onSetRallyPoint,
+                                    colors = ButtonDefaults.buttonColors(containerColor = LapisPlayer, contentColor = ParchmentText),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("set_rally_point_btn")
+                                ) {
+                                    Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        if (rally != null) "نقل الراية" else "نقطة تجمع",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (rally != null) {
+                                    OutlinedButton(
+                                        onClick = onClearRallyPoint,
+                                        border = BorderStroke(1.dp, CrimsonEnemy),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("clear_rally_point_btn")
+                                    ) {
+                                        Text("إلغاء", color = CrimsonEnemy, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1022,8 +1097,11 @@ fun CommandModeBanner(mode: CommandMode, onCancel: () -> Unit) {
         CommandMode.PLACE_BUILDING -> "انقر داخل حدود مملكتك لوضع المبنى"
         CommandMode.SET_ROC_DESTINATION -> "انقر لتوجيه طائر الرخ في السماء"
         CommandMode.SET_DEPLOYMENT_POINT -> "انقر على موقع الإنزال الجوي للجيوش"
-        CommandMode.ORDER_ATTACK_MOVE -> "انقر على هدف الهجوم"
+        CommandMode.ORDER_ATTACK_MOVE -> "انقر على موقع للتحرك والاشتباك في الطريق"
+        CommandMode.ORDER_GROUP_ATTACK -> "انقر على عدو أو مبنى معادٍ لهجوم جماعي مركّز"
+        CommandMode.ORDER_GUARD_LOCATION -> "انقر على موقع على الخريطة لحراسته والدفاع عنه"
         CommandMode.BUY_TERRITORY -> "انقر على قطعة أرض ذهبية ملاصقة لشرائها وتوسيع حدودك"
+        CommandMode.SET_RALLY_POINT -> "انقر على الخريطة لوضع راية التجمع (غابة، منجم، مزرعة، أو أرض خالية)"
         CommandMode.NORMAL -> return
     }
     Surface(

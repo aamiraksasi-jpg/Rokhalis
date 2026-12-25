@@ -162,6 +162,8 @@ class ResourceManager {
     fun siteNameAr(type: ResourceType): String = when (type) {
         ResourceType.GOLD -> "منجم ذهب"
         ResourceType.IRON -> "منجم حديد"
+        ResourceType.COPPER -> "منجم نحاس"
+        ResourceType.COAL -> "منجم فحم"
         ResourceType.STONE -> "مقلع حجر"
         ResourceType.WOOD -> "مركز حطّابة"
         ResourceType.FOOD -> "حقل غذاء"

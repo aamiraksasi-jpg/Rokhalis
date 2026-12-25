@@ -40,6 +40,8 @@ import com.example.game.model.FogState
 import com.example.game.model.FxKind
 import com.example.game.model.GameState
 import com.example.game.model.PeaceWarState
+import com.example.game.model.RallyPoint
+import com.example.game.model.RallyPointTargetType
 import com.example.game.model.ResourceNode
 import com.example.game.model.ResourceType
 import com.example.game.model.RocState
@@ -221,6 +223,23 @@ fun WorldCanvas(
             if (!isVisibleOrPlayer) continue
             val topLeft = toScreen(b.tileX.toFloat(), b.tileY.toFloat())
             drawBuilding(b, topLeft, tilePx, b.id == selectedBuildingId, time, textMeasurer)
+        }
+
+        // 4.5. Functional Rally Point Flags & connector lines (kingdom colors)
+        for (b in gameState.buildings) {
+            val rally = b.rallyPoint ?: continue
+            if (b.faction == Faction.ENEMY && chunkManager.getFog(rally.x.toInt(), rally.y.toInt()) != FogState.VISIBLE) {
+                continue
+            }
+            val isSelected = b.id == selectedBuildingId
+            drawRallyFlag(
+                building = b,
+                rally = rally,
+                toScreen = ::toScreen,
+                tilePx = tilePx,
+                selected = isSelected,
+                time = time
+            )
         }
 
         // 5. Units (ground units not currently inside a Roc)
@@ -506,6 +525,19 @@ private fun DrawScope.drawResourceNode(
             drawCircle(Color(0xFF455A64).copy(alpha = alpha), radius = rad * 0.92f, center = pos)
             drawCircle(Color(0xFF90A4AE).copy(alpha = alpha), radius = rad * 0.45f, center = Offset(pos.x - rad * 0.25f, pos.y - rad * 0.25f))
         }
+        ResourceType.COPPER -> {
+            drawCircle(Color(0xFFA04B22).copy(alpha = alpha), radius = rad * 0.94f, center = pos)
+            drawCircle(Color(0xFFF2A66B).copy(alpha = alpha), radius = rad * 0.5f, center = Offset(pos.x - rad * 0.22f, pos.y - rad * 0.22f))
+        }
+        ResourceType.COAL -> {
+            drawRoundRect(
+                Color(0xFF23272F).copy(alpha = alpha),
+                topLeft = Offset(pos.x - rad * 0.92f, pos.y - rad * 0.72f),
+                size = Size(rad * 1.84f, rad * 1.44f),
+                cornerRadius = CornerRadius(6f, 6f)
+            )
+            drawCircle(Color(0xFF5C6470).copy(alpha = alpha), radius = rad * 0.34f, center = Offset(pos.x - rad * 0.26f, pos.y - rad * 0.2f))
+        }
         ResourceType.GOLD -> {
             drawCircle(Color(0xFFB28900).copy(alpha = alpha), radius = rad * 0.92f, center = pos)
             drawCircle(BrightGold.copy(alpha = alpha), radius = rad * 0.55f, center = Offset(pos.x - rad * 0.2f, pos.y - rad * 0.2f))
@@ -633,6 +665,73 @@ private fun DrawScope.drawBuilding(
     }
 }
 
+private fun DrawScope.drawRallyFlag(
+    building: Building,
+    rally: RallyPoint,
+    toScreen: (Float, Float) -> Offset,
+    tilePx: Float,
+    selected: Boolean,
+    time: Float
+) {
+    val flagPos = toScreen(rally.x, rally.y)
+    val bPos = toScreen(building.centerX, building.centerY)
+    val kingdomColor = if (building.faction == Faction.PLAYER) LapisPlayer else CrimsonEnemy
+    val kingdomGlow = if (building.faction == Faction.PLAYER) LapisGlow else CrimsonGlow
+    val ringColor = when (rally.targetType) {
+        RallyPointTargetType.FOREST -> Color(0xFF4CAF50)
+        RallyPointTargetType.RESOURCE -> BrightGold
+        RallyPointTargetType.FARM -> EmeraldPeace
+        RallyPointTargetType.GROUND -> kingdomGlow
+    }
+
+    val lineAlpha = if (selected) 0.92f else 0.34f
+    drawLine(
+        color = kingdomGlow.copy(alpha = lineAlpha),
+        start = bPos,
+        end = flagPos,
+        strokeWidth = if (selected) 3.2f else 1.8f,
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), phase = -time * 24f)
+    )
+
+    val pulse = if (selected) 1f + sin(time * 5f) * 0.14f else 1f
+    val ringRadius = tilePx * (if (selected) 0.42f else 0.30f) * pulse
+    drawCircle(
+        color = ringColor.copy(alpha = if (selected) 0.25f else 0.12f),
+        radius = ringRadius,
+        center = flagPos
+    )
+    drawCircle(
+        color = ringColor.copy(alpha = if (selected) 0.95f else 0.65f),
+        radius = ringRadius,
+        center = flagPos,
+        style = Stroke(width = if (selected) 2.8f else 1.8f)
+    )
+
+    // Brass flagpole
+    val poleHeight = tilePx * (if (selected) 0.95f else 0.78f)
+    val poleTop = Offset(flagPos.x, flagPos.y - poleHeight)
+    drawLine(
+        color = Color(0xFFD9B86C),
+        start = Offset(flagPos.x, flagPos.y),
+        end = poleTop,
+        strokeWidth = if (selected) 3.2f else 2.4f
+    )
+    drawCircle(BrightGold, radius = 3.2f, center = poleTop)
+
+    // Gently waving pennant flag in the kingdom's color
+    val wave = sin(time * 6.5f + building.tileX) * (tilePx * 0.08f)
+    val flagWidth = tilePx * (if (selected) 0.56f else 0.45f)
+    val flagHeight = tilePx * (if (selected) 0.34f else 0.27f)
+    val pennant = Path().apply {
+        moveTo(poleTop.x, poleTop.y + 2f)
+        lineTo(poleTop.x + flagWidth, poleTop.y + flagHeight * 0.48f + wave)
+        lineTo(poleTop.x, poleTop.y + flagHeight)
+        close()
+    }
+    drawPath(pennant, color = kingdomColor)
+    drawPath(pennant, color = if (selected) BrightGold else kingdomGlow, style = Stroke(width = 1.6f))
+}
+
 private fun DrawScope.drawUnit(u: UnitEntity, pos: Offset, tilePx: Float, selected: Boolean) {
     val bob = sin(u.animPhase) * (if (u.targetX != null) tilePx * 0.05f else 0f)
     val rad = when (u.type) {
@@ -649,6 +748,10 @@ private fun DrawScope.drawUnit(u: UnitEntity, pos: Offset, tilePx: Float, select
 
     if (selected) {
         drawCircle(BrightGold, radius = rad + 6f, center = pos, style = Stroke(width = 3f))
+    } else if (u.activity == UnitActivity.HOLDING) {
+        drawCircle(AmberReturning.copy(alpha = 0.75f), radius = rad + 4f, center = pos, style = Stroke(width = 2f))
+    } else if (u.activity == UnitActivity.GUARDING) {
+        drawCircle(SkyRocGlow.copy(alpha = 0.75f), radius = rad + 4f, center = pos, style = Stroke(width = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))))
     }
 
     // Ground shadow
@@ -672,6 +775,8 @@ private fun DrawScope.drawUnit(u: UnitEntity, pos: Offset, tilePx: Float, select
                     ResourceType.WOOD -> Color(0xFF8D6E63)
                     ResourceType.STONE -> Color(0xFFCFD8DC)
                     ResourceType.IRON -> Color(0xFF78909C)
+                    ResourceType.COPPER -> Color(0xFFE07A3C)
+                    ResourceType.COAL -> Color(0xFF2C313A)
                     ResourceType.GOLD -> RoyalGold
                     null -> Color.White
                 }

@@ -7,8 +7,10 @@ import com.example.game.model.FxKind
 import com.example.game.model.GameState
 import com.example.game.model.ResearchType
 import com.example.game.model.ResourceType
+import com.example.game.model.AttackPriority
 import com.example.game.model.UnitActivity
 import com.example.game.model.UnitEntity
+import com.example.game.model.UnitStance
 import com.example.game.model.UnitType
 import com.example.game.model.VisualEffect
 import kotlin.math.hypot
@@ -90,12 +92,30 @@ class UnitManager(
                     u = u.copy(isDeployedOutside = outside)
                 }
 
+                UnitActivity.HOLDING -> {
+                    val outside = !territoryManager.isInsideKingdom(state, u.faction, u.x, u.y)
+                    u = u.copy(targetX = null, targetY = null, path = emptyList(), isDeployedOutside = outside)
+                }
+
+                UnitActivity.GUARDING -> {
+                    if (u.targetX != null && u.targetY != null) {
+                        u = moveAlongTarget(u, chunks, moveSpeed, dt)
+                    }
+                    val outside = !territoryManager.isInsideKingdom(state, u.faction, u.x, u.y)
+                    u = u.copy(isDeployedOutside = outside)
+                }
+
                 UnitActivity.MOVING -> {
                     u = moveAlongTarget(u, chunks, moveSpeed, dt)
                     val outside = !territoryManager.isInsideKingdom(state, u.faction, u.x, u.y)
                     u = u.copy(isDeployedOutside = outside)
                     if (u.targetX == null) {
-                        u = u.copy(activity = UnitActivity.IDLE)
+                        u = u.copy(
+                            activity = UnitActivity.IDLE,
+                            isAttackMoving = false,
+                            attackMoveX = null,
+                            attackMoveY = null
+                        )
                     }
                 }
 
@@ -417,6 +437,12 @@ class UnitManager(
                 val offsetY = ((idx / 3) % 3 - 1) * 0.7f
                 u.copy(
                     activity = UnitActivity.MOVING,
+                    stance = UnitStance.NORMAL,
+                    guardX = null,
+                    guardY = null,
+                    isAttackMoving = false,
+                    attackMoveX = null,
+                    attackMoveY = null,
                     targetX = (destX + offsetX).coerceIn(1f, state.worldWidth - 2f),
                     targetY = (destY + offsetY).coerceIn(1f, state.worldHeight - 2f),
                     targetEntityId = null,
@@ -425,6 +451,213 @@ class UnitManager(
             }
         }
         return state.copy(units = updated)
+    }
+
+    fun issueAttackMoveOrder(state: GameState, unitIds: Set<String>, destX: Float, destY: Float): GameState {
+        val updated = state.units.mapIndexed { idx, u ->
+            if (u.id !in unitIds || u.activity == UnitActivity.LOADED_IN_ROC) u
+            else {
+                val offsetX = ((idx % 3) - 1) * 0.7f
+                val offsetY = ((idx / 3) % 3 - 1) * 0.7f
+                val tx = (destX + offsetX).coerceIn(1f, state.worldWidth - 2f)
+                val ty = (destY + offsetY).coerceIn(1f, state.worldHeight - 2f)
+                u.copy(
+                    activity = UnitActivity.MOVING,
+                    stance = UnitStance.NORMAL,
+                    guardX = null,
+                    guardY = null,
+                    isAttackMoving = true,
+                    attackMoveX = tx,
+                    attackMoveY = ty,
+                    targetX = tx,
+                    targetY = ty,
+                    targetEntityId = null,
+                    path = emptyList()
+                )
+            }
+        }
+        return state.copy(units = updated, statusMessageAr = "تم أمر الوحدات بالتحرك والهجوم")
+    }
+
+    fun issueHoldPositionOrder(state: GameState, unitIds: Set<String>): GameState {
+        val updated = state.units.map { u ->
+            if (u.id !in unitIds || u.activity == UnitActivity.LOADED_IN_ROC) u
+            else u.copy(
+                activity = UnitActivity.HOLDING,
+                stance = UnitStance.HOLD_POSITION,
+                guardX = null,
+                guardY = null,
+                isAttackMoving = false,
+                attackMoveX = null,
+                attackMoveY = null,
+                targetEntityId = null,
+                targetX = null,
+                targetY = null,
+                path = emptyList()
+            )
+        }
+        return state.copy(units = updated, statusMessageAr = "أُمرت الوحدات بالثبات في مواقعها")
+    }
+
+    fun issueStopOrder(state: GameState, unitIds: Set<String>): GameState {
+        val updated = state.units.map { u ->
+            if (u.id !in unitIds || u.activity == UnitActivity.LOADED_IN_ROC) u
+            else u.copy(
+                activity = UnitActivity.IDLE,
+                stance = UnitStance.NORMAL,
+                guardX = null,
+                guardY = null,
+                isAttackMoving = false,
+                attackMoveX = null,
+                attackMoveY = null,
+                targetEntityId = null,
+                targetX = null,
+                targetY = null,
+                path = emptyList()
+            )
+        }
+        return state.copy(units = updated, statusMessageAr = "تم إيقاف الوحدات المحددة")
+    }
+
+    fun issueGuardLocationOrder(state: GameState, unitIds: Set<String>, guardX: Float, guardY: Float): GameState {
+        val gx = guardX.coerceIn(1f, state.worldWidth - 2f)
+        val gy = guardY.coerceIn(1f, state.worldHeight - 2f)
+        val updated = state.units.mapIndexed { idx, u ->
+            if (u.id !in unitIds || u.activity == UnitActivity.LOADED_IN_ROC) u
+            else {
+                val offsetX = ((idx % 3) - 1) * 0.65f
+                val offsetY = ((idx / 3) % 3 - 1) * 0.65f
+                val ux = (gx + offsetX).coerceIn(1f, state.worldWidth - 2f)
+                val uy = (gy + offsetY).coerceIn(1f, state.worldHeight - 2f)
+                u.copy(
+                    activity = UnitActivity.GUARDING,
+                    stance = UnitStance.GUARD,
+                    guardX = ux,
+                    guardY = uy,
+                    isAttackMoving = false,
+                    attackMoveX = null,
+                    attackMoveY = null,
+                    targetEntityId = null,
+                    targetX = ux,
+                    targetY = uy,
+                    path = emptyList()
+                )
+            }
+        }
+        return state.copy(units = updated, statusMessageAr = "تم إسناد مهمة حراسة الموقع للوحدات المحددة")
+    }
+
+    fun issueRetreatOrder(state: GameState, unitIds: Set<String>): GameState {
+        var count = 0
+        val updated = state.units.map { u ->
+            if (u.id !in unitIds || u.activity == UnitActivity.LOADED_IN_ROC) u
+            else {
+                count++
+                val home = state.kingdom(u.faction).territory
+                u.copy(
+                    activity = UnitActivity.RETREATING,
+                    stance = UnitStance.NORMAL,
+                    guardX = null,
+                    guardY = null,
+                    isAttackMoving = false,
+                    attackMoveX = null,
+                    attackMoveY = null,
+                    targetEntityId = null,
+                    targetX = home.centerX,
+                    targetY = home.centerY,
+                    path = emptyList()
+                )
+            }
+        }
+        return state.copy(
+            units = updated,
+            statusMessageAr = if (count > 0) "انسحاب $count وحدة إلى داخل حدود المملكة" else state.statusMessageAr
+        )
+    }
+
+    fun issueGroupTargetAttackOrder(
+        state: GameState,
+        unitIds: Set<String>,
+        targetId: String,
+        tx: Float,
+        ty: Float
+    ): GameState {
+        var count = 0
+        val updated = state.units.map { u ->
+            if (u.id in unitIds && u.type.isMilitary && u.activity != UnitActivity.LOADED_IN_ROC) {
+                count++
+                u.copy(
+                    activity = UnitActivity.ATTACKING,
+                    stance = UnitStance.NORMAL,
+                    guardX = null,
+                    guardY = null,
+                    isAttackMoving = false,
+                    attackMoveX = null,
+                    attackMoveY = null,
+                    targetEntityId = targetId,
+                    targetX = tx,
+                    targetY = ty,
+                    path = emptyList()
+                )
+            } else u
+        }
+        return state.copy(
+            units = updated,
+            statusMessageAr = if (count > 0) "هجوم جماعي مركز لـ $count وحدة على الهدف!" else "لا توجد وحدات عسكرية محددة للهجوم الجماعي"
+        )
+    }
+
+    fun issuePriorityOrder(
+        state: GameState,
+        unitIds: Set<String>,
+        priority: AttackPriority
+    ): GameState {
+        var count = 0
+        val updated = state.units.map { u ->
+            if (u.id in unitIds && u.type.isMilitary && u.activity != UnitActivity.LOADED_IN_ROC) {
+                count++
+                u.copy(
+                    attackPriority = priority,
+                    targetEntityId = null,
+                    path = emptyList()
+                )
+            } else u
+        }
+        val msg = when {
+            count == 0 -> "لا توجد وحدات عسكرية محددة لتغيير الأولوية"
+            priority == AttackPriority.TOWERS -> "أولوية الهجوم: الأبراج الدفاعية ($count وحدة)"
+            priority == AttackPriority.ECONOMIC -> "أولوية الهجوم: المباني الاقتصادية ($count وحدة)"
+            else -> "أولوية الهجوم: متوازن ($count وحدة)"
+        }
+        return state.copy(units = updated, statusMessageAr = msg)
+    }
+
+    fun requestReinforcements(
+        state: GameState,
+        faction: Faction,
+        destX: Float,
+        destY: Float,
+        excludeIds: Set<String> = emptySet()
+    ): GameState {
+        val candidates = state.units.filter { u ->
+            u.faction == faction &&
+                u.type.isMilitary &&
+                u.id !in excludeIds &&
+                u.activity != UnitActivity.LOADED_IN_ROC &&
+                u.activity != UnitActivity.ATTACKING &&
+                territoryManager.isInsideKingdom(state, faction, u.x, u.y)
+        }.map { it.id }.toSet()
+
+        if (candidates.isEmpty()) {
+            return if (faction == Faction.PLAYER) {
+                state.copy(statusMessageAr = "لا توجد تعزيزات احتياطية داخل المملكة — درّب المزيد من الجنود بالثكنة")
+            } else state
+        }
+
+        val moved = issueAttackMoveOrder(state, candidates, destX, destY)
+        return if (faction == Faction.PLAYER) {
+            moved.copy(statusMessageAr = "تم إرسال ${candidates.size} وحدة كتعزيزات عسكرية!")
+        } else moved
     }
 
     fun issueRepairOrder(state: GameState, workerIds: Set<String>, buildingId: String): GameState {
@@ -477,6 +710,12 @@ class UnitManager(
             if (u.id in unitIds && u.activity != UnitActivity.LOADED_IN_ROC) {
                 u.copy(
                     activity = UnitActivity.ATTACKING,
+                    stance = UnitStance.NORMAL,
+                    guardX = null,
+                    guardY = null,
+                    isAttackMoving = false,
+                    attackMoveX = null,
+                    attackMoveY = null,
                     targetEntityId = targetId,
                     targetX = tx,
                     targetY = ty,
@@ -484,6 +723,6 @@ class UnitManager(
                 )
             } else u
         }
-        return state.copy(units = updated, statusMessageAr = "أُمر الجيش بالهجوم!")
+        return state.copy(units = updated, statusMessageAr = "أُمر الجيش بالهجوم المباشر!")
     }
 }

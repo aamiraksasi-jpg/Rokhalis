@@ -12,7 +12,16 @@ enum class ResourceType(val labelAr: String) {
     WOOD("خشب"),
     STONE("حجر"),
     IRON("حديد"),
-    GOLD("ذهب")
+    GOLD("ذهب"),
+    COPPER("نحاس"),
+    COAL("فحم")
+}
+
+/**
+ * Expandable registry for future strategic resources not yet in active production.
+ */
+enum class PlannedResourceType(val labelAr: String, val implemented: Boolean) {
+    HORSES("خيول", false)
 }
 
 enum class TerrainType(val walkable: Boolean) {
@@ -102,7 +111,9 @@ data class ResourceAmounts(
     val wood: Int = 0,
     val stone: Int = 0,
     val iron: Int = 0,
-    val gold: Int = 0
+    val gold: Int = 0,
+    val copper: Int = 0,
+    val coal: Int = 0
 ) {
     operator fun get(type: ResourceType): Int = when (type) {
         ResourceType.FOOD -> food
@@ -110,6 +121,8 @@ data class ResourceAmounts(
         ResourceType.STONE -> stone
         ResourceType.IRON -> iron
         ResourceType.GOLD -> gold
+        ResourceType.COPPER -> copper
+        ResourceType.COAL -> coal
     }
 
     fun withAdded(type: ResourceType, delta: Int): ResourceAmounts = when (type) {
@@ -118,17 +131,27 @@ data class ResourceAmounts(
         ResourceType.STONE -> copy(stone = (stone + delta).coerceAtLeast(0))
         ResourceType.IRON -> copy(iron = (iron + delta).coerceAtLeast(0))
         ResourceType.GOLD -> copy(gold = (gold + delta).coerceAtLeast(0))
+        ResourceType.COPPER -> copy(copper = (copper + delta).coerceAtLeast(0))
+        ResourceType.COAL -> copy(coal = (coal + delta).coerceAtLeast(0))
     }
 
     fun canAfford(cost: ResourceAmounts): Boolean =
-        food >= cost.food && wood >= cost.wood && stone >= cost.stone && iron >= cost.iron && gold >= cost.gold
+        food >= cost.food &&
+            wood >= cost.wood &&
+            stone >= cost.stone &&
+            iron >= cost.iron &&
+            gold >= cost.gold &&
+            copper >= cost.copper &&
+            coal >= cost.coal
 
     fun subtract(cost: ResourceAmounts): ResourceAmounts = ResourceAmounts(
         food = (food - cost.food).coerceAtLeast(0),
         wood = (wood - cost.wood).coerceAtLeast(0),
         stone = (stone - cost.stone).coerceAtLeast(0),
         iron = (iron - cost.iron).coerceAtLeast(0),
-        gold = (gold - cost.gold).coerceAtLeast(0)
+        gold = (gold - cost.gold).coerceAtLeast(0),
+        copper = (copper - cost.copper).coerceAtLeast(0),
+        coal = (coal - cost.coal).coerceAtLeast(0)
     )
 
     fun plus(other: ResourceAmounts): ResourceAmounts = ResourceAmounts(
@@ -136,7 +159,9 @@ data class ResourceAmounts(
         wood = wood + other.wood,
         stone = stone + other.stone,
         iron = iron + other.iron,
-        gold = gold + other.gold
+        gold = gold + other.gold,
+        copper = copper + other.copper,
+        coal = coal + other.coal
     )
 
     fun scale(factor: Float): ResourceAmounts = ResourceAmounts(
@@ -144,7 +169,9 @@ data class ResourceAmounts(
         wood = (wood * factor).toInt(),
         stone = (stone * factor).toInt(),
         iron = (iron * factor).toInt(),
-        gold = (gold * factor).toInt()
+        gold = (gold * factor).toInt(),
+        copper = (copper * factor).toInt(),
+        coal = (coal * factor).toInt()
     )
 }
 
@@ -201,6 +228,21 @@ data class TrainingOrder(
     val totalTime: Float
 )
 
+enum class RallyPointTargetType(val labelAr: String) {
+    GROUND("أرض خالية"),
+    RESOURCE("موقع موارد"),
+    FOREST("غابة"),
+    FARM("مزرعة")
+}
+
+@JsonClass(generateAdapter = true)
+data class RallyPoint(
+    val x: Float,
+    val y: Float,
+    val targetType: RallyPointTargetType = RallyPointTargetType.GROUND,
+    val targetEntityId: String? = null
+)
+
 @JsonClass(generateAdapter = true)
 data class Building(
     val id: String,
@@ -219,7 +261,8 @@ data class Building(
     val attackCooldown: Float = 0f,
     val lastCombatTime: Float = -999f,
     val upgradeRemainingSec: Float = 0f,
-    val upgradeTotalSec: Float = 0f
+    val upgradeTotalSec: Float = 0f,
+    val rallyPoint: RallyPoint? = null
 ) {
     val centerX: Float get() = tileX + sizeTiles * 0.5f
     val centerY: Float get() = tileY + sizeTiles * 0.5f
@@ -235,8 +278,22 @@ enum class UnitActivity {
     REPAIRING,
     FARMING,
     ATTACKING,
+    HOLDING,
+    GUARDING,
     LOADED_IN_ROC,
     RETREATING
+}
+
+enum class UnitStance(val labelAr: String) {
+    NORMAL("هجومي"),
+    HOLD_POSITION("ثبات"),
+    GUARD("حراسة")
+}
+
+enum class AttackPriority(val labelAr: String) {
+    DEFAULT("تلقائي"),
+    TOWERS("الأبراج"),
+    ECONOMIC("المباني الاقتصادية")
 }
 
 @JsonClass(generateAdapter = true)
@@ -259,7 +316,14 @@ data class UnitEntity(
     val gatherTimer: Float = 0f,
     val isDeployedOutside: Boolean = false,
     val facingRight: Boolean = true,
-    val animPhase: Float = 0f
+    val animPhase: Float = 0f,
+    val stance: UnitStance = UnitStance.NORMAL,
+    val attackPriority: AttackPriority = AttackPriority.DEFAULT,
+    val guardX: Float? = null,
+    val guardY: Float? = null,
+    val attackMoveX: Float? = null,
+    val attackMoveY: Float? = null,
+    val isAttackMoving: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
@@ -325,6 +389,7 @@ data class KingdomState(
     val purchasesCount: Int = 0,
     val peaceWarState: PeaceWarState = PeaceWarState.PEACE,
     val warDeclaredBySelf: Boolean = false,
+    val warStartedAt: Float = -999f,
     val lastCombatTime: Float = -999f,
     val peaceReturnRequested: Boolean = false,
     val researchLevels: Map<ResearchType, Int> = emptyMap(),
@@ -432,5 +497,8 @@ enum class CommandMode {
     SET_ROC_DESTINATION,
     SET_DEPLOYMENT_POINT,
     ORDER_ATTACK_MOVE,
-    BUY_TERRITORY
+    ORDER_GROUP_ATTACK,
+    ORDER_GUARD_LOCATION,
+    BUY_TERRITORY,
+    SET_RALLY_POINT
 }

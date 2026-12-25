@@ -8,6 +8,7 @@ import com.example.game.data.SaveManager
 import com.example.game.data.SaveSlotEntity
 import com.example.game.engine.RocManager
 import com.example.game.engine.WorldManager
+import com.example.game.model.AttackPriority
 import com.example.game.model.BuildingType
 import com.example.game.model.CommandMode
 import com.example.game.model.Faction
@@ -282,16 +283,48 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 toastAr = when (mode) {
                     CommandMode.SET_ROC_DESTINATION -> "انقر على الخريطة لتوجيه طائر الرخ"
                     CommandMode.SET_DEPLOYMENT_POINT -> "انقر على موقع الإنزال الجوي للجيوش"
-                    CommandMode.ORDER_ATTACK_MOVE -> "انقر على هدف الهجوم أو الموقع"
+                    CommandMode.ORDER_ATTACK_MOVE -> "انقر على موقع للتحرك والاشتباك في الطريق"
+                    CommandMode.ORDER_GROUP_ATTACK -> "انقر على عدو أو مبنى معادٍ لهجوم جماعي مركّز"
+                    CommandMode.ORDER_GUARD_LOCATION -> "انقر على موقع على الخريطة لحراسته والدفاع عنه"
                     CommandMode.BUY_TERRITORY -> {
                         val price = GameConfig.nextTerritoryPriceGold(_uiState.value.gameState?.playerKingdom?.purchasesCount ?: 0)
                         "انقر على إحدى القطع الذهبية المجاورة لشرائها ($price ذهب)"
                     }
+                    CommandMode.SET_RALLY_POINT -> "انقر على الخريطة لتعيين نقطة التجمع"
                     CommandMode.PLACE_BUILDING -> it.toastAr
                     CommandMode.NORMAL -> null
                 }
             )
         }
+    }
+
+    fun startRallyPointPlacement(buildingId: String) {
+        val gs = _uiState.value.gameState ?: return
+        val b = gs.buildings.find { it.id == buildingId && it.faction == Faction.PLAYER } ?: return
+        val hint = if (b.type == BuildingType.TOWN_CENTER) {
+            "انقر على غابة، منجم، مزرعة، أو أرض خالية لتعيين راية تجمع العمال"
+        } else {
+            "انقر على موقع على الخريطة لتعيين راية تجمع جنود هذه الثكنة"
+        }
+        _uiState.update {
+            it.copy(
+                selectedBuildingId = buildingId,
+                selectedUnitIds = emptySet(),
+                selectedResourceNodeId = null,
+                selectedRoc = false,
+                commandMode = CommandMode.SET_RALLY_POINT,
+                pendingBuildingType = null,
+                activePanel = ActivePanel.NONE,
+                isPaused = false,
+                toastAr = hint
+            )
+        }
+    }
+
+    fun clearRallyPoint(buildingId: String) {
+        val gs = _uiState.value.gameState ?: return
+        val next = worldManager.clearBuildingRallyPoint(gs, buildingId)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
     }
 
     fun cancelCommandMode() {
@@ -358,8 +391,44 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 } else if (targetBld != null) {
                     worldManager.unitManager.issueAttackOrder(gs, st.selectedUnitIds, targetBld.id, targetBld.centerX, targetBld.centerY)
                 } else {
-                    worldManager.unitManager.issueMoveOrder(gs, st.selectedUnitIds, worldX, worldY)
+                    worldManager.unitManager.issueAttackMoveOrder(gs, st.selectedUnitIds, worldX, worldY)
                 }
+                _uiState.update { it.copy(gameState = next, commandMode = CommandMode.NORMAL, toastAr = next.statusMessageAr) }
+                return
+            }
+
+            CommandMode.ORDER_GROUP_ATTACK -> {
+                val targetUnit = gs.units.find {
+                    it.faction == Faction.ENEMY && it.activity != UnitActivity.LOADED_IN_ROC &&
+                        hypot(it.x - worldX, it.y - worldY) < 1.5f
+                }
+                val targetBld = if (targetUnit == null) gs.buildings.find {
+                    it.faction == Faction.ENEMY &&
+                        worldX in (it.tileX - 0.5f)..(it.tileX + it.sizeTiles + 0.5f) &&
+                        worldY in (it.tileY - 0.5f)..(it.tileY + it.sizeTiles + 0.5f)
+                } else null
+                val next = when {
+                    targetUnit != null -> worldManager.unitManager.issueGroupTargetAttackOrder(
+                        gs, st.selectedUnitIds, targetUnit.id, targetUnit.x, targetUnit.y
+                    )
+                    targetBld != null -> worldManager.unitManager.issueGroupTargetAttackOrder(
+                        gs, st.selectedUnitIds, targetBld.id, targetBld.centerX, targetBld.centerY
+                    )
+                    else -> gs.copy(statusMessageAr = "انقر مباشرة فوق وحدة معادية أو مبنى للعدو لتنفيذ الهجوم الجماعي")
+                }
+                val done = targetUnit != null || targetBld != null
+                _uiState.update {
+                    it.copy(
+                        gameState = next,
+                        commandMode = if (done) CommandMode.NORMAL else CommandMode.ORDER_GROUP_ATTACK,
+                        toastAr = next.statusMessageAr
+                    )
+                }
+                return
+            }
+
+            CommandMode.ORDER_GUARD_LOCATION -> {
+                val next = worldManager.unitManager.issueGuardLocationOrder(gs, st.selectedUnitIds, worldX, worldY)
                 _uiState.update { it.copy(gameState = next, commandMode = CommandMode.NORMAL, toastAr = next.statusMessageAr) }
                 return
             }
@@ -380,6 +449,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     val next = worldManager.purchasePlayerTerritory(gs, worldX, worldY)
                     _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+                }
+                return
+            }
+
+            CommandMode.SET_RALLY_POINT -> {
+                val bldId = st.selectedBuildingId
+                if (bldId != null) {
+                    val next = worldManager.setBuildingRallyPoint(gs, bldId, worldX, worldY)
+                    _uiState.update {
+                        it.copy(
+                            gameState = next,
+                            commandMode = CommandMode.NORMAL,
+                            toastAr = next.statusMessageAr
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(commandMode = CommandMode.NORMAL) }
                 }
                 return
             }
@@ -642,13 +728,57 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun declareWar() {
         val gs = _uiState.value.gameState ?: return
-        val next = worldManager.peaceWarManager.declareWar(gs, Faction.PLAYER)
+        val next = worldManager.declareWarAgainst(gs, Faction.ENEMY)
         _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
     }
 
     fun requestPeace() {
         val gs = _uiState.value.gameState ?: return
         val next = worldManager.peaceWarManager.requestReturnToPeace(gs, Faction.PLAYER)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun orderHoldPosition() {
+        val st = _uiState.value
+        val gs = st.gameState ?: return
+        val next = worldManager.unitManager.issueHoldPositionOrder(gs, st.selectedUnitIds)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun orderStop() {
+        val st = _uiState.value
+        val gs = st.gameState ?: return
+        val next = worldManager.unitManager.issueStopOrder(gs, st.selectedUnitIds)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun orderRetreat() {
+        val st = _uiState.value
+        val gs = st.gameState ?: return
+        val next = worldManager.unitManager.issueRetreatOrder(gs, st.selectedUnitIds)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun orderAttackPriority(priority: AttackPriority) {
+        val st = _uiState.value
+        val gs = st.gameState ?: return
+        val next = worldManager.unitManager.issuePriorityOrder(gs, st.selectedUnitIds, priority)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun requestReinforcements() {
+        val st = _uiState.value
+        val gs = st.gameState ?: return
+        val selectedUnits = gs.units.filter { it.id in st.selectedUnitIds && it.activity != UnitActivity.LOADED_IN_ROC }
+        val destX = if (selectedUnits.isNotEmpty()) selectedUnits.map { it.x }.average().toFloat() else st.camera.centerX
+        val destY = if (selectedUnits.isNotEmpty()) selectedUnits.map { it.y }.average().toFloat() else st.camera.centerY
+        val next = worldManager.requestReinforcements(gs, destX, destY, st.selectedUnitIds)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun recallAndReloadIntoRoc() {
+        val gs = _uiState.value.gameState ?: return
+        val next = worldManager.recallAndReloadIntoRoc(gs, Faction.PLAYER)
         _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
     }
 

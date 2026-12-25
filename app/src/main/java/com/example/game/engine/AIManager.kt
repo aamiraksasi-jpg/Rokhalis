@@ -41,7 +41,14 @@ class AIManager(
         next = agricultureManager.autoAssignIdleWorkerToUnmannedFarm(next, Faction.ENEMY)
         val idleWorkers = next.units.filter { it.faction == Faction.ENEMY && it.type == UnitType.WORKER && it.activity == UnitActivity.IDLE }
         if (idleWorkers.isNotEmpty()) {
-            val needOrder = listOf(ResourceType.WOOD, ResourceType.STONE, ResourceType.IRON, ResourceType.GOLD)
+            val needOrder = listOf(
+                ResourceType.WOOD,
+                ResourceType.STONE,
+                ResourceType.IRON,
+                ResourceType.GOLD,
+                ResourceType.COPPER,
+                ResourceType.COAL
+            )
             val unitsMut = next.units.toMutableList()
             idleWorkers.forEachIndexed { idx, w ->
                 val wanted = needOrder[idx % needOrder.size]

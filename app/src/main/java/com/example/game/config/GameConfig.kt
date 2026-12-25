@@ -22,6 +22,9 @@ object GameConfig {
     const val PURCHASED_TERRITORY_RADIUS = 8.5f
     val TERRITORY_EXPANSION_PRICES_GOLD = listOf(500, 1000, 2000, 4000, 8000)
     const val PEACE_COMBAT_COOLDOWN_SEC = 5.0f
+    const val MIN_WAR_DURATION_SEC = 10.0f
+    const val STORAGE_DESTRUCTION_LOSS_RATIO = 0.25f
+    const val GUARD_DEFENSE_RADIUS = 6.5f
     const val MAX_POPULATION_BASE = 14
     const val HOUSE_POPULATION_BONUS = 6
 
@@ -65,7 +68,9 @@ object GameConfig {
         wood = 280,
         stone = 180,
         iron = 100,
-        gold = 120
+        gold = 120,
+        copper = 40,
+        coal = 30
     )
 
     val INITIAL_ENEMY_RESOURCES = ResourceAmounts(
@@ -73,7 +78,9 @@ object GameConfig {
         wood = 260,
         stone = 160,
         iron = 90,
-        gold = 100
+        gold = 100,
+        copper = 35,
+        coal = 25
     )
 
     data class ResourceDef(
@@ -89,7 +96,9 @@ object GameConfig {
         ResourceType.WOOD to ResourceDef(ResourceType.WOOD, 220, 14, 1.8f, false),
         ResourceType.STONE to ResourceDef(ResourceType.STONE, 260, 12, 2.2f, false),
         ResourceType.IRON to ResourceDef(ResourceType.IRON, 220, 10, 2.5f, false),
-        ResourceType.GOLD to ResourceDef(ResourceType.GOLD, 200, 10, 2.7f, false)
+        ResourceType.GOLD to ResourceDef(ResourceType.GOLD, 200, 10, 2.7f, false),
+        ResourceType.COPPER to ResourceDef(ResourceType.COPPER, 210, 11, 2.3f, false),
+        ResourceType.COAL to ResourceDef(ResourceType.COAL, 240, 12, 2.1f, false)
     )
 
     // Agriculture cycle timing (seconds per stage)

@@ -188,7 +188,7 @@ class WorldManager {
         chunkManager.updateActiveWindow(state.playerRoc.x, state.playerRoc.y, 1)
 
         var next = state.copy(elapsedTime = state.elapsedTime + safeDt)
-        next = buildingManager.updateBuildings(next, safeDt)
+        next = buildingManager.updateBuildings(next, safeDt, chunkManager)
         next = resourceManager.updateResourceNodes(next, safeDt)
         next = agricultureManager.updateFarms(next, safeDt)
         next = unitManager.updateUnits(next, chunkManager, safeDt)
@@ -218,4 +218,25 @@ class WorldManager {
 
     fun purchasePlayerTerritory(state: GameState, centerX: Float, centerY: Float): GameState =
         territoryManager.purchaseTerritory(state, resourceManager, Faction.PLAYER, centerX, centerY)
+
+    fun setBuildingRallyPoint(state: GameState, buildingId: String, worldX: Float, worldY: Float): GameState =
+        buildingManager.setRallyPoint(state, chunkManager, Faction.PLAYER, buildingId, worldX, worldY)
+
+    fun clearBuildingRallyPoint(state: GameState, buildingId: String): GameState =
+        buildingManager.clearRallyPoint(state, Faction.PLAYER, buildingId)
+
+    fun declareWarAgainst(state: GameState, targetFaction: Faction = Faction.ENEMY): GameState =
+        peaceWarManager.declareWar(state, Faction.PLAYER, targetFaction)
+
+    fun requestReinforcements(state: GameState, destX: Float, destY: Float, excludeIds: Set<String> = emptySet()): GameState =
+        unitManager.requestReinforcements(state, Faction.PLAYER, destX, destY, excludeIds)
+
+    fun recallAndReloadIntoRoc(state: GameState, faction: Faction = Faction.PLAYER): GameState {
+        val loaded = deploymentManager.loadMilitaryUnitsIntoRoc(state, faction)
+        val recalled = deploymentManager.recallAllTroopsAndRoc(loaded, faction)
+        val loadedCount = recalled.roc(faction).loadedUnitIds.size
+        return if (faction == Faction.PLAYER && loadedCount > 0) {
+            recalled.copy(statusMessageAr = "تم استدعاء القوات وتحميل $loadedCount وحدة في طائر الرخ والعودة للوطن")
+        } else recalled
+    }
 }

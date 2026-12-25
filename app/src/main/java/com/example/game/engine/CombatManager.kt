@@ -1,15 +1,20 @@
 package com.example.game.engine
 
 import com.example.game.config.GameConfig
+import com.example.game.model.AttackPriority
 import com.example.game.model.Building
 import com.example.game.model.BuildingType
 import com.example.game.model.Faction
 import com.example.game.model.FxKind
 import com.example.game.model.GameState
+import com.example.game.model.MatchOutcome
 import com.example.game.model.Projectile
 import com.example.game.model.ResearchType
+import com.example.game.model.ResourceType
 import com.example.game.model.UnitActivity
 import com.example.game.model.UnitEntity
+import com.example.game.model.UnitStance
+import com.example.game.model.UnitType
 import com.example.game.model.VisualEffect
 import kotlin.math.hypot
 
@@ -19,10 +24,10 @@ class CombatManager(
 
     /**
      * Strict combat rules:
-     * 1) NEVER targets, attacks, or damages any Roc.
+     * 1) NEVER targets, attacks, or damages any Roc (Roc remains strictly non-combat).
      * 2) NEVER damages buildings or units protected by PEACE territory.
-     * 3) Demolition units deal heavy bonus damage against buildings & towers.
-     * 4) Records combat timestamps so peace cannot be restored mid-fight.
+     * 3) Respects HOLD_POSITION, GUARD, Attack Move, and building priorities (Towers / Economic).
+     * 4) Destroying STORAGE incurs configurable resource loss; destroying TOWN_CENTER defeats that kingdom and disables its protection.
      */
     fun updateCombat(state: GameState, dt: Float): GameState {
         val units = state.units.toMutableList()
@@ -47,8 +52,16 @@ class CombatManager(
             val def = GameConfig.UNIT_DEFS[u.type] ?: continue
             val enemyFaction = if (u.faction == Faction.PLAYER) Faction.ENEMY else Faction.PLAYER
             val attackBonus = 1f + state.kingdom(u.faction).researchLevel(ResearchType.UNIT_ATTACK) * 0.2f
+            val isHold = u.stance == UnitStance.HOLD_POSITION || u.activity == UnitActivity.HOLDING
+            val isGuard = u.stance == UnitStance.GUARD || u.activity == UnitActivity.GUARDING
 
-            // Find preferred explicit target if still valid & vulnerable
+            // If unit was explicitly ordered to move without attack-move, don't override its walk
+            if (u.activity == UnitActivity.MOVING && !u.isAttackMoving && u.targetEntityId == null) {
+                units[i] = u.copy(attackCooldown = cooldown)
+                continue
+            }
+
+            // Explicit target check
             var targetUnitIdx = u.targetEntityId?.let { tid ->
                 units.indexOfFirst { it.id == tid && it.faction == enemyFaction && it.hp > 0f && !peaceWarManager.isUnitProtected(state, it) }
             } ?: -1
@@ -58,18 +71,70 @@ class CombatManager(
                 } ?: -1
             } else -1
 
-            // Auto-acquire nearby enemy units/buildings when idle or attacking
+            // Validate hold/guard leash on explicit target
+            if (isHold) {
+                if (targetUnitIdx >= 0 && hypot(units[targetUnitIdx].x - u.x, units[targetUnitIdx].y - u.y) > def.attackRange) {
+                    targetUnitIdx = -1
+                }
+                if (targetBldIdx >= 0) {
+                    val tb = buildings[targetBldIdx]
+                    if (hypot(tb.centerX - u.x, tb.centerY - u.y) - tb.sizeTiles * 0.45f > def.attackRange) targetBldIdx = -1
+                }
+            } else if (isGuard && u.guardX != null && u.guardY != null) {
+                if (targetUnitIdx >= 0 && hypot(units[targetUnitIdx].x - u.guardX, units[targetUnitIdx].y - u.guardY) > GameConfig.GUARD_DEFENSE_RADIUS) {
+                    targetUnitIdx = -1
+                }
+                if (targetBldIdx >= 0) {
+                    val tb = buildings[targetBldIdx]
+                    if (hypot(tb.centerX - u.guardX, tb.centerY - u.guardY) > GameConfig.GUARD_DEFENSE_RADIUS) targetBldIdx = -1
+                }
+            }
+
+            // Auto-acquire enemy targets respecting stance and attack priority
             if (targetUnitIdx < 0 && targetBldIdx < 0) {
-                val searchRadius = if (u.type == com.example.game.model.UnitType.DEMOLITION) 9f else 7.5f
-                if (u.type == com.example.game.model.UnitType.DEMOLITION) {
-                    targetBldIdx = findNearestVulnerableBuilding(state, buildings, enemyFaction, u.x, u.y, searchRadius)
-                    if (targetBldIdx < 0) {
-                        targetUnitIdx = findNearestVulnerableUnit(state, units, enemyFaction, u.x, u.y, searchRadius * 0.8f)
+                val searchRadius = when {
+                    isHold -> def.attackRange
+                    isGuard -> GameConfig.GUARD_DEFENSE_RADIUS
+                    u.type == UnitType.DEMOLITION || u.attackPriority != AttackPriority.DEFAULT -> 10.5f
+                    else -> 7.5f
+                }
+                val originX = if (isGuard && u.guardX != null) u.guardX else u.x
+                val originY = if (isGuard && u.guardY != null) u.guardY else u.y
+
+                when {
+                    u.attackPriority == AttackPriority.TOWERS -> {
+                        targetBldIdx = findPriorityBuilding(state, buildings, enemyFaction, originX, originY, searchRadius) {
+                            it.type == BuildingType.TOWER
+                        }
+                        if (targetBldIdx < 0) {
+                            targetUnitIdx = findNearestVulnerableUnit(state, units, enemyFaction, originX, originY, searchRadius)
+                        }
+                        if (targetBldIdx < 0 && targetUnitIdx < 0) {
+                            targetBldIdx = findNearestVulnerableBuilding(state, buildings, enemyFaction, originX, originY, searchRadius)
+                        }
                     }
-                } else {
-                    targetUnitIdx = findNearestVulnerableUnit(state, units, enemyFaction, u.x, u.y, searchRadius)
-                    if (targetUnitIdx < 0) {
-                        targetBldIdx = findNearestVulnerableBuilding(state, buildings, enemyFaction, u.x, u.y, searchRadius)
+                    u.attackPriority == AttackPriority.ECONOMIC -> {
+                        targetBldIdx = findPriorityBuilding(state, buildings, enemyFaction, originX, originY, searchRadius) {
+                            it.type == BuildingType.FARM || it.type == BuildingType.STORAGE || it.type == BuildingType.HOUSE
+                        }
+                        if (targetBldIdx < 0) {
+                            targetUnitIdx = findNearestVulnerableUnit(state, units, enemyFaction, originX, originY, searchRadius)
+                        }
+                        if (targetBldIdx < 0 && targetUnitIdx < 0) {
+                            targetBldIdx = findNearestVulnerableBuilding(state, buildings, enemyFaction, originX, originY, searchRadius)
+                        }
+                    }
+                    u.type == UnitType.DEMOLITION -> {
+                        targetBldIdx = findNearestVulnerableBuilding(state, buildings, enemyFaction, originX, originY, searchRadius)
+                        if (targetBldIdx < 0) {
+                            targetUnitIdx = findNearestVulnerableUnit(state, units, enemyFaction, originX, originY, searchRadius * 0.8f)
+                        }
+                    }
+                    else -> {
+                        targetUnitIdx = findNearestVulnerableUnit(state, units, enemyFaction, originX, originY, searchRadius)
+                        if (targetUnitIdx < 0) {
+                            targetBldIdx = findNearestVulnerableBuilding(state, buildings, enemyFaction, originX, originY, searchRadius)
+                        }
                     }
                 }
             }
@@ -82,48 +147,36 @@ class CombatManager(
                         val dmg = def.attackDamage * attackBonus
                         if (def.attackRange > 2.2f) {
                             projectiles.add(
-                                Projectile(
-                                    id = "p_${seq++}",
-                                    faction = u.faction,
-                                    fromX = u.x,
-                                    fromY = u.y,
-                                    toX = target.x,
-                                    toY = target.y,
-                                    speed = 2.8f,
-                                    targetId = target.id,
-                                    damage = dmg
-                                )
+                                Projectile("p_${seq++}", u.faction, u.x, u.y, target.x, target.y, speed = 2.8f, targetId = target.id, damage = dmg)
                             )
                         } else {
                             val armor = (GameConfig.UNIT_DEFS[target.type]?.armor ?: 0f) +
                                 state.kingdom(target.faction).researchLevel(ResearchType.UNIT_ARMOR) * 2f
                             val applied = (dmg - armor).coerceAtLeast(2f)
                             units[targetUnitIdx] = target.copy(hp = target.hp - applied)
-                            effects.add(
-                                VisualEffect(
-                                    id = "fx_${seq++}",
-                                    kind = FxKind.HIT,
-                                    x = target.x,
-                                    y = target.y,
-                                    life = 0.25f,
-                                    maxLife = 0.25f
-                                )
-                            )
+                            effects.add(VisualEffect("fx_${seq++}", FxKind.HIT, target.x, target.y, 0.25f, 0.25f))
                         }
                         markCombat(u.faction)
                         markCombat(target.faction)
-                        units[i] = u.copy(attackCooldown = def.attackCooldown, facingRight = target.x >= u.x, activity = UnitActivity.ATTACKING)
+                        units[i] = u.copy(
+                            attackCooldown = def.attackCooldown,
+                            facingRight = target.x >= u.x,
+                            activity = if (isHold) UnitActivity.HOLDING else if (isGuard) UnitActivity.GUARDING else UnitActivity.ATTACKING,
+                            targetEntityId = target.id
+                        )
                     } else {
                         units[i] = u.copy(attackCooldown = cooldown, facingRight = target.x >= u.x)
                     }
-                } else {
+                } else if (!isHold) {
                     units[i] = u.copy(
                         attackCooldown = cooldown,
                         targetEntityId = target.id,
                         targetX = target.x,
                         targetY = target.y,
-                        activity = if (u.activity == UnitActivity.MOVING && u.targetEntityId == null) u.activity else UnitActivity.ATTACKING
+                        activity = UnitActivity.ATTACKING
                     )
+                } else {
+                    units[i] = u.copy(attackCooldown = cooldown, targetEntityId = null)
                 }
             } else if (targetBldIdx >= 0) {
                 val target = buildings[targetBldIdx]
@@ -133,49 +186,65 @@ class CombatManager(
                         val dmg = def.attackDamage * attackBonus * def.buildingBonusMultiplier
                         if (def.attackRange > 2.2f) {
                             projectiles.add(
-                                Projectile(
-                                    id = "p_${seq++}",
-                                    faction = u.faction,
-                                    fromX = u.x,
-                                    fromY = u.y,
-                                    toX = target.centerX,
-                                    toY = target.centerY,
-                                    speed = 2.6f,
-                                    targetId = target.id,
-                                    damage = dmg
-                                )
+                                Projectile("p_${seq++}", u.faction, u.x, u.y, target.centerX, target.centerY, speed = 2.6f, targetId = target.id, damage = dmg)
                             )
                         } else {
                             buildings[targetBldIdx] = target.copy(hp = target.hp - dmg, lastCombatTime = state.elapsedTime)
                             effects.add(
                                 VisualEffect(
-                                    id = "fx_${seq++}",
-                                    kind = if (def.buildingBonusMultiplier > 1.5f) FxKind.EXPLOSION else FxKind.HIT,
-                                    x = target.centerX,
-                                    y = target.centerY,
-                                    life = if (def.buildingBonusMultiplier > 1.5f) 0.45f else 0.25f,
-                                    maxLife = if (def.buildingBonusMultiplier > 1.5f) 0.45f else 0.25f
+                                    "fx_${seq++}",
+                                    if (def.buildingBonusMultiplier > 1.5f) FxKind.EXPLOSION else FxKind.HIT,
+                                    target.centerX,
+                                    target.centerY,
+                                    if (def.buildingBonusMultiplier > 1.5f) 0.45f else 0.25f,
+                                    if (def.buildingBonusMultiplier > 1.5f) 0.45f else 0.25f
                                 )
                             )
                         }
                         markCombat(u.faction)
                         markCombat(target.faction)
-                        units[i] = u.copy(attackCooldown = def.attackCooldown, facingRight = target.centerX >= u.x, activity = UnitActivity.ATTACKING)
+                        units[i] = u.copy(
+                            attackCooldown = def.attackCooldown,
+                            facingRight = target.centerX >= u.x,
+                            activity = if (isHold) UnitActivity.HOLDING else if (isGuard) UnitActivity.GUARDING else UnitActivity.ATTACKING,
+                            targetEntityId = target.id
+                        )
                     } else {
                         units[i] = u.copy(attackCooldown = cooldown, facingRight = target.centerX >= u.x)
                     }
-                } else {
+                } else if (!isHold) {
                     units[i] = u.copy(
                         attackCooldown = cooldown,
                         targetEntityId = target.id,
                         targetX = target.centerX,
                         targetY = target.centerY,
-                        activity = if (u.activity == UnitActivity.MOVING && u.targetEntityId == null) u.activity else UnitActivity.ATTACKING
+                        activity = UnitActivity.ATTACKING
                     )
+                } else {
+                    units[i] = u.copy(attackCooldown = cooldown, targetEntityId = null)
                 }
             } else {
-                val clearedActivity = if (u.activity == UnitActivity.ATTACKING && u.targetX == null) UnitActivity.IDLE else u.activity
-                units[i] = u.copy(attackCooldown = cooldown, activity = clearedActivity)
+                // No valid threat right now: resume attack-move, return to guard post, hold, or idle
+                units[i] = when {
+                    u.isAttackMoving && u.attackMoveX != null && u.attackMoveY != null -> u.copy(
+                        attackCooldown = cooldown,
+                        activity = UnitActivity.MOVING,
+                        targetEntityId = null,
+                        targetX = u.attackMoveX,
+                        targetY = u.attackMoveY
+                    )
+                    isGuard && u.guardX != null && u.guardY != null -> {
+                        val dGuard = hypot(u.guardX - u.x, u.guardY - u.y)
+                        if (dGuard > 1.2f) {
+                            u.copy(attackCooldown = cooldown, activity = UnitActivity.GUARDING, targetEntityId = null, targetX = u.guardX, targetY = u.guardY)
+                        } else {
+                            u.copy(attackCooldown = cooldown, activity = UnitActivity.GUARDING, targetEntityId = null, targetX = null, targetY = null)
+                        }
+                    }
+                    isHold -> u.copy(attackCooldown = cooldown, activity = UnitActivity.HOLDING, targetEntityId = null, targetX = null, targetY = null)
+                    u.activity == UnitActivity.ATTACKING -> u.copy(attackCooldown = cooldown, activity = UnitActivity.IDLE, targetEntityId = null, targetX = null, targetY = null)
+                    else -> u.copy(attackCooldown = cooldown)
+                }
             }
         }
 
@@ -191,18 +260,7 @@ class CombatManager(
                 val target = units[tIdx]
                 val dmg = def.attackDamage * (1f + (b.level - 1) * 0.3f)
                 projectiles.add(
-                    Projectile(
-                        id = "p_${seq++}",
-                        faction = b.faction,
-                        fromX = b.centerX,
-                        fromY = b.centerY - 0.5f,
-                        toX = target.x,
-                        toY = target.y,
-                        speed = 3.6f,
-                        targetId = target.id,
-                        damage = dmg,
-                        isTowerShot = true
-                    )
+                    Projectile("p_${seq++}", b.faction, b.centerX, b.centerY - 0.5f, target.x, target.y, speed = 3.6f, targetId = target.id, damage = dmg, isTowerShot = true)
                 )
                 buildings[i] = b.copy(attackCooldown = def.attackCooldown)
                 markCombat(b.faction)
@@ -242,18 +300,60 @@ class CombatManager(
             }
         }
 
-        // Remove dead units & destroyed buildings with explosion FX
+        // Remove dead units & destroyed buildings with explosion FX + kingdom destruction penalties
         val aliveUnits = units.filter { it.hp > 0f }
         val destroyedBuildings = buildings.filter { it.hp <= 0f }
+        var playerRes = state.playerKingdom.resources
+        var enemyRes = state.enemyKingdom.resources
+        var playerDefeated = state.playerKingdom.defeated
+        var enemyDefeated = state.enemyKingdom.defeated
+        var statusMsg = state.statusMessageAr
+
         destroyedBuildings.forEach { db ->
             effects.add(VisualEffect("fx_${seq++}", FxKind.EXPLOSION, db.centerX, db.centerY, 0.85f, 0.85f))
+            if (db.type == BuildingType.STORAGE) {
+                val keepRatio = (1f - GameConfig.STORAGE_DESTRUCTION_LOSS_RATIO).coerceIn(0f, 1f)
+                if (db.faction == Faction.PLAYER) {
+                    playerRes = playerRes.scale(keepRatio)
+                    statusMsg = "دُمّر مخزن موارد! فقدت ${(GameConfig.STORAGE_DESTRUCTION_LOSS_RATIO * 100).toInt()}% من المخزون"
+                } else {
+                    enemyRes = enemyRes.scale(keepRatio)
+                    statusMsg = "دُمّر مخزن العدو وفقد جزءاً من موارده!"
+                }
+            }
+            if (db.type == BuildingType.HOUSE && db.faction == Faction.PLAYER) {
+                statusMsg = "دُمّر منزل! انخفض الحد السكاني دون فقدان وحداتك الحالية"
+            }
+            if (db.type == BuildingType.TOWN_CENTER) {
+                if (db.faction == Faction.PLAYER) {
+                    playerDefeated = true
+                    statusMsg = "سقط المركز المدني لمملكتك! تم تعطيل الحماية"
+                } else {
+                    enemyDefeated = true
+                    statusMsg = "انتصار! تم تدمير المركز المدني للعدو وتعطيل حمايته"
+                }
+            }
         }
         val aliveBuildings = buildings.filter { it.hp > 0f }
+        fun calcCap(faction: Faction): Int {
+            val bonus = aliveBuildings
+                .filter { it.faction == faction && it.isComplete }
+                .sumOf { b ->
+                    val defBonus = GameConfig.BUILDING_DEFS[b.type]?.populationBonus ?: 0
+                    if (b.type == BuildingType.HOUSE) defBonus + (b.level - 1) * 3 else defBonus
+                }
+            return (4 + bonus).coerceAtLeast(GameConfig.MAX_POPULATION_BASE - 4)
+        }
+        val playerPopCap = calcCap(Faction.PLAYER)
+        val enemyPopCap = calcCap(Faction.ENEMY)
+        val outcome = when {
+            state.outcome != MatchOutcome.ONGOING -> state.outcome
+            enemyDefeated -> MatchOutcome.VICTORY
+            playerDefeated -> MatchOutcome.DEFEAT
+            else -> MatchOutcome.ONGOING
+        }
 
-        // Clean loaded unit refs if any died externally (impossible inside Roc, safe guard)
         val aliveIds = aliveUnits.map { it.id }.toSet()
-
-        // Update FX lifetimes
         val activeEffects = effects.mapNotNull { fx ->
             val nl = fx.life - dt
             if (nl <= 0f) null else fx.copy(life = nl)
@@ -265,6 +365,10 @@ class CombatManager(
             projectiles = remainingProjectiles,
             effects = activeEffects.takeLast(60),
             nextEntitySeq = seq,
+            playerKingdom = state.playerKingdom.copy(resources = playerRes, defeated = playerDefeated, populationCap = playerPopCap),
+            enemyKingdom = state.enemyKingdom.copy(resources = enemyRes, defeated = enemyDefeated, populationCap = enemyPopCap),
+            outcome = outcome,
+            statusMessageAr = statusMsg,
             playerRoc = state.playerRoc.copy(loadedUnitIds = state.playerRoc.loadedUnitIds.filter { it in aliveIds }),
             enemyRoc = state.enemyRoc.copy(loadedUnitIds = state.enemyRoc.loadedUnitIds.filter { it in aliveIds })
         )
@@ -306,12 +410,22 @@ class CombatManager(
         x: Float,
         y: Float,
         maxRange: Float
+    ): Int = findPriorityBuilding(state, buildings, faction, x, y, maxRange) { true }
+
+    private fun findPriorityBuilding(
+        state: GameState,
+        buildings: List<Building>,
+        faction: Faction,
+        x: Float,
+        y: Float,
+        maxRange: Float,
+        predicate: (Building) -> Boolean
     ): Int {
         var bestIdx = -1
         var bestD2 = maxRange * maxRange
         for (i in buildings.indices) {
             val b = buildings[i]
-            if (b.faction != faction || b.hp <= 0f) continue
+            if (b.faction != faction || b.hp <= 0f || !predicate(b)) continue
             if (peaceWarManager.isBuildingProtected(state, b)) continue
             val dx = b.centerX - x
             val dy = b.centerY - y

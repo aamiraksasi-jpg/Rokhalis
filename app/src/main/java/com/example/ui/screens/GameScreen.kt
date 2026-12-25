@@ -26,10 +26,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.example.game.config.GameConfig
 import com.example.game.data.SaveSlotEntity
 import com.example.game.engine.WorldManager
+import com.example.game.model.AttackPriority
 import com.example.game.model.CommandMode
 import com.example.game.model.Faction
 import com.example.game.model.MatchOutcome
@@ -73,6 +80,7 @@ fun GameScreen(
     val idleWorkersCount = worldManager.unitManager.getIdleWorkers(gameState, Faction.PLAYER).size
     val nextLandPrice = GameConfig.nextTerritoryPriceGold(gameState.playerKingdom.purchasesCount)
     val outsideCount = worldManager.peaceWarManager.countDeployedUnitsOutside(gameState, Faction.PLAYER)
+    val peaceCooldownSec = worldManager.peaceWarManager.remainingPeaceCooldownSec(gameState, Faction.PLAYER).toInt()
     val selectedBuilding = gameState.buildings.find { it.id == uiState.selectedBuildingId }
     val selectedResourceNode = uiState.selectedResourceNodeId?.let { id ->
         gameState.resourceNodes.find { it.id == id }
@@ -146,6 +154,7 @@ fun GameScreen(
                         popUsed = popUsed,
                         storageCap = storageCap,
                         outsideMilitaryCount = outsideCount,
+                        peaceCooldownSec = peaceCooldownSec,
                         simSpeed = uiState.simSpeed,
                         isPaused = uiState.isPaused,
                         onDeclareWar = { viewModel.declareWar() },
@@ -176,6 +185,7 @@ fun GameScreen(
                             popUsed = popUsed,
                             storageCap = storageCap,
                             outsideMilitaryCount = outsideCount,
+                            peaceCooldownSec = peaceCooldownSec,
                             simSpeed = uiState.simSpeed,
                             isPaused = uiState.isPaused,
                             onDeclareWar = { viewModel.declareWar() },
@@ -267,6 +277,8 @@ fun GameScreen(
                             onUpgrade = { viewModel.upgradeBuilding(selectedBuilding.id) },
                             onAssignFarmer = { viewModel.autoAssignWorkerToFarm(selectedBuilding.id) },
                             onOpenRocPanel = { viewModel.setPanel(ActivePanel.ROC) },
+                            onSetRallyPoint = { viewModel.startRallyPointPlacement(selectedBuilding.id) },
+                            onClearRallyPoint = { viewModel.clearRallyPoint(selectedBuilding.id) },
                             onClose = { viewModel.clearSelection() }
                         )
                         selectedResourceNode != null -> ResourceSiteInfoCard(
@@ -283,32 +295,99 @@ fun GameScreen(
                             onClose = { viewModel.clearSelection() }
                         )
                         uiState.selectedUnitIds.isNotEmpty() -> {
+                            val hasMilitary = gameState.units.any { it.id in uiState.selectedUnitIds && it.type.isMilitary }
                             Surface(
                                 color = ObsidianPanel,
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, BronzeEdge),
-                                modifier = Modifier.padding(4.dp)
+                                modifier = Modifier
+                                    .widthIn(max = 360.dp)
+                                    .padding(4.dp)
                             ) {
-                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(
+                                    modifier = Modifier
+                                        .padding(8.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     Text(
-                                        "المحدد: ${uiState.selectedUnitIds.size} وحدة",
+                                        "المحدد: ${uiState.selectedUnitIds.size} وحدة" + if (hasMilitary) " (أوامر عسكرية)" else " (عمال)",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = BrightGold
                                     )
-                                    Text(
-                                        "انقر على الأرض للتحرك، المورد للجمع، أو العدو للهجوم",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ParchmentText
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Button(
-                                            onClick = { viewModel.setCommandMode(CommandMode.ORDER_ATTACK_MOVE) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = CrimsonEnemy, contentColor = ParchmentText)
-                                        ) { Text("هجوم") }
-                                        Button(
-                                            onClick = { viewModel.recallArmyAndRoc() },
-                                            colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = ObsidianSolid)
-                                        ) { Text("انسحاب للوطن") }
+                                    if (!hasMilitary) {
+                                        Text(
+                                            "انقر على الأرض للتحرك، المورد للجمع، أو مبنى متضرر للإصلاح",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ParchmentText
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Button(
+                                                onClick = { viewModel.orderStop() },
+                                                modifier = Modifier.height(48.dp).testTag("cmd_worker_stop_btn")
+                                            ) { Text("إيقاف", style = MaterialTheme.typography.labelSmall) }
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Button(
+                                                onClick = { viewModel.setCommandMode(CommandMode.ORDER_GROUP_ATTACK) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = CrimsonEnemy, contentColor = ParchmentText),
+                                                modifier = Modifier.height(48.dp).testTag("cmd_group_attack_btn")
+                                            ) { Text("هجوم جماعي", style = MaterialTheme.typography.labelSmall) }
+                                            Button(
+                                                onClick = { viewModel.setCommandMode(CommandMode.ORDER_ATTACK_MOVE) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = CrimsonEnemy.copy(alpha = 0.85f), contentColor = ParchmentText),
+                                                modifier = Modifier.height(48.dp).testTag("cmd_attack_move_btn")
+                                            ) { Text("تحرك وهجوم", style = MaterialTheme.typography.labelSmall) }
+                                            Button(
+                                                onClick = { viewModel.orderHoldPosition() },
+                                                modifier = Modifier.height(48.dp).testTag("cmd_hold_position_btn")
+                                            ) { Text("ثبات", style = MaterialTheme.typography.labelSmall) }
+                                            Button(
+                                                onClick = { viewModel.orderStop() },
+                                                modifier = Modifier.height(48.dp).testTag("cmd_stop_btn")
+                                            ) { Text("إيقاف", style = MaterialTheme.typography.labelSmall) }
+                                            Button(
+                                                onClick = { viewModel.setCommandMode(CommandMode.ORDER_GUARD_LOCATION) },
+                                                modifier = Modifier.height(48.dp).testTag("cmd_guard_location_btn")
+                                            ) { Text("حراسة موقع", style = MaterialTheme.typography.labelSmall) }
+                                        }
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Button(
+                                                onClick = { viewModel.orderAttackPriority(AttackPriority.TOWERS) },
+                                                modifier = Modifier.height(48.dp).testTag("cmd_priority_towers_btn")
+                                            ) { Text("أولوية الأبراج", style = MaterialTheme.typography.labelSmall) }
+                                            Button(
+                                                onClick = { viewModel.orderAttackPriority(AttackPriority.ECONOMIC) },
+                                                modifier = Modifier.height(48.dp).testTag("cmd_priority_economic_btn")
+                                            ) { Text("أولوية الاقتصاد", style = MaterialTheme.typography.labelSmall) }
+                                            Button(
+                                                onClick = { viewModel.requestReinforcements() },
+                                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPeace, contentColor = ObsidianSolid),
+                                                modifier = Modifier.height(48.dp).testTag("cmd_reinforcements_btn")
+                                            ) { Text("طلب تعزيزات", style = MaterialTheme.typography.labelSmall) }
+                                            Button(
+                                                onClick = { viewModel.orderRetreat() },
+                                                colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = ObsidianSolid),
+                                                modifier = Modifier.height(48.dp).testTag("cmd_retreat_btn")
+                                            ) { Text("انسحاب", style = MaterialTheme.typography.labelSmall) }
+                                            Button(
+                                                onClick = { viewModel.recallAndReloadIntoRoc() },
+                                                colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = ObsidianSolid),
+                                                modifier = Modifier.height(48.dp).testTag("cmd_reload_roc_btn")
+                                            ) { Text("تحميل بالرخ", style = MaterialTheme.typography.labelSmall) }
+                                        }
+                                        Text(
+                                            "انقر مباشرة على عدو لتنفيذ هجوم مباشر، أو على الأرض للتحرك",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ParchmentText
+                                        )
                                     }
                                 }
                             }

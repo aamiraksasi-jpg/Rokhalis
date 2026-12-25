@@ -117,10 +117,12 @@ class TerrainGenerator(private val seed: Long) {
             addCluster(hx - sign * 8, hy - 7, ResourceType.STONE, 4, 2)
             addCluster(hx + sign * 9, hy + 2, ResourceType.IRON, 3, 2)
             addCluster(hx - sign * 7, hy + 8, ResourceType.GOLD, 3, 2)
+            addCluster(hx + sign * 4, hy - 9, ResourceType.COPPER, 3, 2)
+            addCluster(hx + sign * 4, hy + 9, ResourceType.COAL, 3, 2)
         }
 
         // Rich wild deposits spread across the procedural world (rewarding scouting & Roc exploration)
-        for (i in 0 until 26) {
+        for (i in 0 until 32) {
             val tx = rng.nextInt(5, worldW - 5)
             val ty = rng.nextInt(5, worldH - 5)
             if (hypot(tx - px, ty - py) < 12f || hypot(tx - ex, ty - ey) < 12f) continue
@@ -129,15 +131,22 @@ class TerrainGenerator(private val seed: Long) {
             when (t) {
                 TerrainType.FOREST -> addCluster(tx, ty, ResourceType.WOOD, 4, 2)
                 TerrainType.ROCKY -> {
-                    val kind = when (rng.nextInt(3)) {
+                    val kind = when (rng.nextInt(5)) {
                         0 -> ResourceType.STONE
                         1 -> ResourceType.IRON
-                        else -> ResourceType.GOLD
+                        2 -> ResourceType.GOLD
+                        3 -> ResourceType.COPPER
+                        else -> ResourceType.COAL
                     }
                     addCluster(tx, ty, kind, 3, 2)
                 }
-                else -> if (rng.nextFloat() < 0.35f) {
-                    val kind = if (rng.nextFloat() < 0.5f) ResourceType.GOLD else ResourceType.IRON
+                else -> if (rng.nextFloat() < 0.42f) {
+                    val kind = when (rng.nextInt(4)) {
+                        0 -> ResourceType.GOLD
+                        1 -> ResourceType.IRON
+                        2 -> ResourceType.COPPER
+                        else -> ResourceType.COAL
+                    }
                     addCluster(tx, ty, kind, 2, 1)
                 }
             }

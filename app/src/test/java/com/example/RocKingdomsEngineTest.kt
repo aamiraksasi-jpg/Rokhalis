@@ -84,12 +84,15 @@ class RocKingdomsEngineTest {
         sReturn = wm.peaceWarManager.updateStates(sReturn)
         assertEquals(PeaceWarState.RETURNING_TO_PEACE, sReturn.playerKingdom.peaceWarState)
 
-        // Move unit back inside kingdom & satisfy combat cooldown -> PEACE restored!
+        // Move unit back inside kingdom & satisfy combat cooldown + minimum war duration -> PEACE restored!
         sReturn = sReturn.copy(
             units = sReturn.units.map {
                 if (it.id == "p_outside") it.copy(x = state.playerKingdom.territory.centerX, y = state.playerKingdom.territory.centerY) else it
             },
-            elapsedTime = sReturn.playerKingdom.lastCombatTime + GameConfig.PEACE_COMBAT_COOLDOWN_SEC + 2f
+            elapsedTime = maxOf(
+                sReturn.playerKingdom.lastCombatTime + GameConfig.PEACE_COMBAT_COOLDOWN_SEC,
+                sReturn.playerKingdom.warStartedAt + GameConfig.MIN_WAR_DURATION_SEC
+            ) + 2f
         )
         sReturn = wm.peaceWarManager.updateStates(sReturn)
         assertEquals(PeaceWarState.PEACE, sReturn.playerKingdom.peaceWarState)
@@ -435,5 +438,491 @@ class RocKingdomsEngineTest {
 
         val idle = wm.unitManager.getIdleWorkers(state, Faction.PLAYER)
         assertEquals(listOf("w_idle"), idle.map { it.id })
+    }
+
+    @Test
+    fun townCenterRallyPointAutoAssignsWoodResourceFarmAndSpacedGround() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 6060L)
+        val tc = state.buildings.first { it.faction == Faction.PLAYER && it.type == BuildingType.TOWN_CENTER }
+        val home = state.playerKingdom.territory
+
+        val woodNode = com.example.game.model.ResourceNode(
+            id = "rally_wood",
+            type = com.example.game.model.ResourceType.WOOD,
+            tileX = home.centerX.toInt() + 4,
+            tileY = home.centerY.toInt(),
+            remaining = 200,
+            maxAmount = 220
+        )
+        val goldNode = com.example.game.model.ResourceNode(
+            id = "rally_gold",
+            type = com.example.game.model.ResourceType.GOLD,
+            tileX = home.centerX.toInt() - 4,
+            tileY = home.centerY.toInt(),
+            remaining = 200,
+            maxAmount = 200
+        )
+        val farm = com.example.game.model.Building(
+            id = "rally_farm",
+            faction = Faction.PLAYER,
+            type = BuildingType.FARM,
+            tileX = home.centerX.toInt() + 3,
+            tileY = home.centerY.toInt() + 3,
+            sizeTiles = 2,
+            hp = 180f,
+            maxHp = 180f,
+            buildProgress = 1f,
+            isComplete = true
+        )
+        state = state.copy(
+            buildings = state.buildings + farm,
+            resourceNodes = state.resourceNodes + listOf(woodNode, goldNode),
+            playerKingdom = state.playerKingdom.copy(
+                resources = state.playerKingdom.resources.copy(food = 900, gold = 500),
+                populationCap = 30
+            )
+        )
+
+        // 1. Forest rally -> new worker starts gathering wood
+        state = wm.setBuildingRallyPoint(state, tc.id, woodNode.tileX + 0.5f, woodNode.tileY + 0.5f)
+        assertEquals(com.example.game.model.RallyPointTargetType.FOREST, state.buildings.first { it.id == tc.id }.rallyPoint?.targetType)
+        state = wm.trainPlayerUnit(state, tc.id, UnitType.WORKER)
+        val idsBeforeWood = state.units.map { it.id }.toSet()
+        state = wm.buildingManager.updateBuildings(state, 10f, wm.chunkManager)
+        val woodWorker = state.units.first { it.id !in idsBeforeWood }
+        assertEquals(UnitActivity.GATHERING, woodWorker.activity)
+        assertEquals(woodNode.id, woodWorker.targetEntityId)
+
+        // 2. Gold mine rally -> new worker starts gathering gold
+        state = wm.setBuildingRallyPoint(state, tc.id, goldNode.tileX + 0.5f, goldNode.tileY + 0.5f)
+        assertEquals(com.example.game.model.RallyPointTargetType.RESOURCE, state.buildings.first { it.id == tc.id }.rallyPoint?.targetType)
+        state = wm.trainPlayerUnit(state, tc.id, UnitType.WORKER)
+        val idsBeforeGold = state.units.map { it.id }.toSet()
+        state = wm.buildingManager.updateBuildings(state, 10f, wm.chunkManager)
+        val goldWorker = state.units.first { it.id !in idsBeforeGold }
+        assertEquals(UnitActivity.GATHERING, goldWorker.activity)
+        assertEquals(goldNode.id, goldWorker.targetEntityId)
+
+        // 3. Farm rally -> first worker farms, second worker waits nearby instead of overwriting
+        state = wm.setBuildingRallyPoint(state, tc.id, farm.centerX, farm.centerY)
+        assertEquals(com.example.game.model.RallyPointTargetType.FARM, state.buildings.first { it.id == tc.id }.rallyPoint?.targetType)
+        state = wm.trainPlayerUnit(state, tc.id, UnitType.WORKER)
+        val idsBeforeFarm1 = state.units.map { it.id }.toSet()
+        state = wm.buildingManager.updateBuildings(state, 10f, wm.chunkManager)
+        val farmer1 = state.units.first { it.id !in idsBeforeFarm1 }
+        assertEquals(UnitActivity.FARMING, farmer1.activity)
+        assertEquals(farm.id, farmer1.targetEntityId)
+        assertEquals(farmer1.id, state.buildings.first { it.id == farm.id }.farmState?.assignedWorkerId)
+
+        state = wm.trainPlayerUnit(state, tc.id, UnitType.WORKER)
+        val idsBeforeFarm2 = state.units.map { it.id }.toSet()
+        state = wm.buildingManager.updateBuildings(state, 10f, wm.chunkManager)
+        val farmer2 = state.units.first { it.id !in idsBeforeFarm2 }
+        assertEquals(UnitActivity.MOVING, farmer2.activity)
+        assertEquals(farmer1.id, state.buildings.first { it.id == farm.id }.farmState?.assignedWorkerId)
+
+        // 4. Empty ground rally -> multiple newly trained workers spread out to distinct nearby spots
+        val gx = home.centerX + 5.0f
+        val gy = home.centerY - 4.0f
+        state = wm.setBuildingRallyPoint(state, tc.id, gx, gy)
+        state = wm.trainPlayerUnit(state, tc.id, UnitType.WORKER)
+        val idsBeforeG1 = state.units.map { it.id }.toSet()
+        state = wm.buildingManager.updateBuildings(state, 10f, wm.chunkManager)
+        val gw1 = state.units.first { it.id !in idsBeforeG1 }
+        state = wm.trainPlayerUnit(state, tc.id, UnitType.WORKER)
+        val idsBeforeG2 = state.units.map { it.id }.toSet()
+        state = wm.buildingManager.updateBuildings(state, 10f, wm.chunkManager)
+        val gw2 = state.units.first { it.id !in idsBeforeG2 }
+
+        assertEquals(UnitActivity.MOVING, gw1.activity)
+        assertEquals(UnitActivity.MOVING, gw2.activity)
+        val distBetweenTargets = kotlin.math.hypot((gw1.targetX!! - gw2.targetX!!).toDouble(), (gw1.targetY!! - gw2.targetY!!).toDouble())
+        assertTrue("Arriving workers must choose distinct spaced spots near the flag", distBetweenTargets >= 0.5)
+    }
+
+    @Test
+    fun barracksMaintainIndependentRallyPointsAndPersistThroughSaveRestore() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 7070L)
+        val home = state.playerKingdom.territory
+
+        val b1 = com.example.game.model.Building(
+            id = "barracks_1",
+            faction = Faction.PLAYER,
+            type = BuildingType.BARRACKS,
+            tileX = home.centerX.toInt() - 6,
+            tileY = home.centerY.toInt() + 2,
+            sizeTiles = 3,
+            hp = 540f,
+            maxHp = 540f,
+            buildProgress = 1f,
+            isComplete = true
+        )
+        val b2 = b1.copy(
+            id = "barracks_2",
+            tileX = home.centerX.toInt() + 4,
+            tileY = home.centerY.toInt() - 5
+        )
+        state = state.copy(
+            buildings = state.buildings + listOf(b1, b2),
+            playerKingdom = state.playerKingdom.copy(
+                resources = state.playerKingdom.resources.copy(food = 800, wood = 500, iron = 500, gold = 500),
+                populationCap = 30
+            )
+        )
+
+        val flag1X = home.centerX - 8f
+        val flag1Y = home.centerY + 6f
+        val flag2X = home.centerX + 9f
+        val flag2Y = home.centerY - 7f
+
+        state = wm.setBuildingRallyPoint(state, "barracks_1", flag1X, flag1Y)
+        state = wm.setBuildingRallyPoint(state, "barracks_2", flag2X, flag2Y)
+
+        // Verify save/restore round-trip preserves exact rally flags for both barracks
+        val moshi = com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+        val adapter = moshi.adapter(com.example.game.model.GameState::class.java)
+        val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(state)))!!
+        val r1 = restored.buildings.first { it.id == "barracks_1" }.rallyPoint!!
+        val r2 = restored.buildings.first { it.id == "barracks_2" }.rallyPoint!!
+        assertTrue(kotlin.math.hypot(r1.x - r2.x, r1.y - r2.y) > 10f)
+
+        // Train one soldier at each Barracks and confirm they march to their own Barracks' rally flag
+        state = wm.trainPlayerUnit(restored, "barracks_1", UnitType.INFANTRY)
+        val idsAfterB1 = state.units.map { it.id }.toSet()
+        state = wm.buildingManager.updateBuildings(state, 10f, wm.chunkManager)
+        val s1 = state.units.first { it.id !in idsAfterB1 }
+
+        state = wm.trainPlayerUnit(state, "barracks_2", UnitType.ARCHER)
+        val idsAfterB2 = state.units.map { it.id }.toSet()
+        state = wm.buildingManager.updateBuildings(state, 10f, wm.chunkManager)
+        val s2 = state.units.first { it.id !in idsAfterB2 }
+
+        assertEquals(UnitActivity.MOVING, s1.activity)
+        assertEquals(UnitActivity.MOVING, s2.activity)
+        assertTrue(
+            "Soldier from barracks_1 should move near rally flag 1",
+            kotlin.math.hypot(s1.targetX!! - r1.x, s1.targetY!! - r1.y) < 3.5f
+        )
+        assertTrue(
+            "Soldier from barracks_2 should move near rally flag 2",
+            kotlin.math.hypot(s2.targetX!! - r2.x, s2.targetY!! - r2.y) < 3.5f
+        )
+    }
+
+    @Test
+    fun copperAndCoalGenerateExtractStoreAndUpgradeToLevel5() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 8080L)
+        val home = state.playerKingdom.territory
+
+        val copperNodes = state.resourceNodes.filter { it.type == com.example.game.model.ResourceType.COPPER }
+        val coalNodes = state.resourceNodes.filter { it.type == com.example.game.model.ResourceType.COAL }
+        assertTrue("Procedural world should contain Copper deposits", copperNodes.isNotEmpty())
+        assertTrue("Procedural world should contain Coal deposits", coalNodes.isNotEmpty())
+        assertEquals("خيول", com.example.game.model.PlannedResourceType.HORSES.labelAr)
+        assertFalse(com.example.game.model.PlannedResourceType.HORSES.implemented)
+
+        // Add explicit inside-territory Copper & Coal sites for deterministic 1->5 upgrade & depletion test
+        val copperInside = com.example.game.model.ResourceNode(
+            id = "test_copper",
+            type = com.example.game.model.ResourceType.COPPER,
+            tileX = home.centerX.toInt() + 2,
+            tileY = home.centerY.toInt() - 2,
+            remaining = 10,
+            maxAmount = 210
+        )
+        val coalInside = com.example.game.model.ResourceNode(
+            id = "test_coal",
+            type = com.example.game.model.ResourceType.COAL,
+            tileX = home.centerX.toInt() - 2,
+            tileY = home.centerY.toInt() - 2,
+            remaining = 15,
+            maxAmount = 240
+        )
+        state = state.copy(
+            resourceNodes = state.resourceNodes + listOf(copperInside, coalInside),
+            playerKingdom = state.playerKingdom.copy(
+                resources = state.playerKingdom.resources.copy(
+                    food = 1500, wood = 1500, stone = 1500, iron = 1500, gold = 1500, copper = 40, coal = 30
+                )
+            )
+        )
+
+        for (nextLvl in 2..5) {
+            state = wm.startResourceSiteUpgrade(state, copperInside.id)
+            assertTrue(state.resourceNodes.first { it.id == copperInside.id }.isUpgrading)
+            state = wm.resourceManager.updateResourceNodes(state, GameConfig.resourceSiteLevelDef(nextLvl).upgradeDurationSec + 0.5f)
+            assertEquals(nextLvl, state.resourceNodes.first { it.id == copperInside.id }.level)
+        }
+
+        // Finite depletion for Copper & Coal
+        val (afterCopper, takenCopper) = wm.resourceManager.depleteNode(state.resourceNodes, copperInside.id, 25)
+        assertEquals(10, takenCopper)
+        assertTrue(afterCopper.first { it.id == copperInside.id }.isDepleted)
+
+        val (afterCoal, takenCoal) = wm.resourceManager.depleteNode(afterCopper, coalInside.id, 20)
+        assertEquals(15, takenCoal)
+        assertTrue(afterCoal.first { it.id == coalInside.id }.isDepleted)
+
+        // Storage caps Copper & Coal deposits correctly
+        val cap = wm.resourceManager.storageCapacityPerResource(state, Faction.PLAYER)
+        state = wm.resourceManager.addResources(state, Faction.PLAYER, com.example.game.model.ResourceType.COPPER, 10000)
+        state = wm.resourceManager.addResources(state, Faction.PLAYER, com.example.game.model.ResourceType.COAL, 10000)
+        assertEquals(cap, state.playerKingdom.resources.copper)
+        assertEquals(cap, state.playerKingdom.resources.coal)
+    }
+
+    @Test
+    fun warMinimumDurationPreventsInstantPeaceProtectionExploitation() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 8181L)
+
+        // Declare war explicitly at elapsedTime = 50f
+        state = state.copy(elapsedTime = 50f)
+        state = wm.declareWarAgainst(state, Faction.ENEMY)
+        assertEquals(PeaceWarState.WAR, state.playerKingdom.peaceWarState)
+        assertEquals(PeaceWarState.WAR, state.enemyKingdom.peaceWarState)
+
+        // Immediately request peace with 0 outside units & no combat -> MUST stay RETURNING_TO_PEACE!
+        state = wm.peaceWarManager.requestReturnToPeace(state, Faction.PLAYER)
+        state = wm.peaceWarManager.updateStates(state)
+        assertEquals(PeaceWarState.RETURNING_TO_PEACE, state.playerKingdom.peaceWarState)
+        assertTrue(wm.peaceWarManager.remainingPeaceCooldownSec(state, Faction.PLAYER) > 0f)
+
+        // Advance past MIN_WAR_DURATION_SEC and PEACE_COMBAT_COOLDOWN_SEC -> PEACE restored
+        state = state.copy(
+            elapsedTime = state.elapsedTime + maxOf(GameConfig.MIN_WAR_DURATION_SEC, GameConfig.PEACE_COMBAT_COOLDOWN_SEC) + 1f
+        )
+        state = wm.peaceWarManager.updateStates(state)
+        assertEquals(PeaceWarState.PEACE, state.playerKingdom.peaceWarState)
+        assertEquals(PeaceWarState.PEACE, state.enemyKingdom.peaceWarState)
+    }
+
+    @Test
+    fun kingdomDestructionRulesAndRocRemainsNonCombat() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 8282L)
+        val enemyHome = state.enemyKingdom.territory
+        val enemyTC = state.buildings.first { it.faction == Faction.ENEMY && it.type == BuildingType.TOWN_CENTER }
+
+        // Add Enemy House & Storage + excess units (so we verify House destruction reduces popCap WITHOUT deleting existing units)
+        val enemyHouse = com.example.game.model.Building(
+            id = "e_house",
+            faction = Faction.ENEMY,
+            type = BuildingType.HOUSE,
+            tileX = enemyHome.centerX.toInt() - 4,
+            tileY = enemyHome.centerY.toInt(),
+            sizeTiles = 2,
+            hp = 5f,
+            maxHp = 220f,
+            buildProgress = 1f,
+            isComplete = true
+        )
+        val enemyStorage = com.example.game.model.Building(
+            id = "e_storage",
+            faction = Faction.ENEMY,
+            type = BuildingType.STORAGE,
+            tileX = enemyHome.centerX.toInt() + 3,
+            tileY = enemyHome.centerY.toInt(),
+            sizeTiles = 2,
+            hp = 5f,
+            maxHp = 380f,
+            buildProgress = 1f,
+            isComplete = true
+        )
+        val attackerHouse = UnitEntity(
+            id = "p_atk_house",
+            faction = Faction.PLAYER,
+            type = UnitType.INFANTRY,
+            x = enemyHouse.centerX + 0.8f,
+            y = enemyHouse.centerY,
+            hp = 135f,
+            maxHp = 135f,
+            targetEntityId = enemyHouse.id
+        )
+        val attackerStorage = UnitEntity(
+            id = "p_atk_storage",
+            faction = Faction.PLAYER,
+            type = UnitType.INFANTRY,
+            x = enemyStorage.centerX + 0.8f,
+            y = enemyStorage.centerY,
+            hp = 135f,
+            maxHp = 135f,
+            targetEntityId = enemyStorage.id
+        )
+
+        state = state.copy(
+            buildings = state.buildings + listOf(enemyHouse, enemyStorage),
+            units = state.units + listOf(attackerHouse, attackerStorage),
+            enemyKingdom = state.enemyKingdom.copy(
+                resources = state.enemyKingdom.resources.copy(gold = 400, wood = 400, copper = 100, coal = 100),
+                populationCap = 20
+            )
+        )
+        val enemyUnitsBefore = state.units.count { it.faction == Faction.ENEMY }
+        state = wm.declareWarAgainst(state, Faction.ENEMY)
+
+        // Position player's Roc right over enemy TC -> Roc must remain strictly non-combat
+        state = state.copy(playerRoc = state.playerRoc.copy(x = enemyTC.centerX, y = enemyTC.centerY))
+        state = wm.combatManager.updateCombat(state, 0.5f)
+
+        // House & Storage destroyed; enemy units preserved; storage resource loss applied; enemy popCap reduced
+        assertTrue(state.buildings.none { it.id == enemyHouse.id })
+        assertTrue(state.buildings.none { it.id == enemyStorage.id })
+        assertEquals(enemyUnitsBefore, state.units.count { it.faction == Faction.ENEMY })
+        assertTrue("Enemy popCap should drop after House destruction", state.enemyKingdom.populationCap < 20)
+        assertEquals(300, state.enemyKingdom.resources.gold)
+        assertEquals(75, state.enemyKingdom.resources.copper)
+
+        // Destroyed House/Storage did NOT let the non-combat Roc scratch the enemy Town Center
+        val tcAfterRoc = state.buildings.first { it.id == enemyTC.id }
+        assertEquals(enemyTC.maxHp, tcAfterRoc.hp, 0.001f)
+
+        // Now destroy Enemy Town Center -> enemy defeated immediately & protection disabled
+        val killer = UnitEntity(
+            id = "p_tc_killer",
+            faction = Faction.PLAYER,
+            type = UnitType.DEMOLITION,
+            x = enemyTC.centerX + 0.9f,
+            y = enemyTC.centerY,
+            hp = 155f,
+            maxHp = 155f,
+            targetEntityId = enemyTC.id
+        )
+        state = state.copy(
+            buildings = state.buildings.map { if (it.id == enemyTC.id) it.copy(hp = 5f) else it },
+            units = state.units + killer
+        )
+        state = wm.combatManager.updateCombat(state, 0.5f)
+        assertTrue(state.enemyKingdom.defeated)
+        assertEquals(com.example.game.model.MatchOutcome.VICTORY, state.outcome)
+        // Verify protection is disabled for defeated kingdom even if its state were PEACE
+        val defeatedDummyBld = enemyHouse.copy(id = "e_after_defeat", hp = 100f)
+        val defeatedPeaceState = state.copy(enemyKingdom = state.enemyKingdom.copy(peaceWarState = PeaceWarState.PEACE, defeated = true))
+        assertFalse(wm.peaceWarManager.isBuildingProtected(defeatedPeaceState, defeatedDummyBld))
+    }
+
+    @Test
+    fun militaryCommandsAndStancesOperateProperlyAndPersist() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 8383L)
+        val home = state.playerKingdom.territory
+        val enemyHome = state.enemyKingdom.territory
+
+        // Add completed Roc Nest so reload-into-Roc works
+        val nest = com.example.game.model.Building(
+            id = "p_nest_cmd",
+            faction = Faction.PLAYER,
+            type = BuildingType.ROC_NEST,
+            tileX = home.centerX.toInt() + 4,
+            tileY = home.centerY.toInt() - 4,
+            sizeTiles = 3,
+            hp = 400f,
+            maxHp = 400f,
+            buildProgress = 1f,
+            isComplete = true
+        )
+        val enemyTower = com.example.game.model.Building(
+            id = "e_tower",
+            faction = Faction.ENEMY,
+            type = BuildingType.TOWER,
+            tileX = enemyHome.centerX.toInt() - 2,
+            tileY = enemyHome.centerY.toInt() - 3,
+            sizeTiles = 2,
+            hp = 450f,
+            maxHp = 450f,
+            buildProgress = 1f,
+            isComplete = true
+        )
+        val enemyFarm = com.example.game.model.Building(
+            id = "e_farm",
+            faction = Faction.ENEMY,
+            type = BuildingType.FARM,
+            tileX = enemyHome.centerX.toInt() - 1,
+            tileY = enemyHome.centerY.toInt() + 1,
+            sizeTiles = 2,
+            hp = 180f,
+            maxHp = 180f,
+            buildProgress = 1f,
+            isComplete = true
+        )
+        val inf1 = UnitEntity("p_inf1", Faction.PLAYER, UnitType.INFANTRY, enemyHome.centerX - 3f, enemyHome.centerY - 1f, 135f, 135f)
+        val inf2 = UnitEntity("p_inf2", Faction.PLAYER, UnitType.INFANTRY, enemyHome.centerX - 3.5f, enemyHome.centerY, 135f, 135f)
+        val reserve = UnitEntity("p_res", Faction.PLAYER, UnitType.INFANTRY, home.centerX + 1f, home.centerY + 1f, 135f, 135f)
+
+        state = state.copy(
+            buildings = state.buildings + listOf(nest, enemyTower, enemyFarm),
+            units = state.units + listOf(inf1, inf2, reserve)
+        )
+        state = wm.declareWarAgainst(state, Faction.ENEMY)
+
+        // 1. Prioritize Towers vs Prioritize Economic Buildings
+        state = wm.unitManager.issuePriorityOrder(state, setOf("p_inf1"), com.example.game.model.AttackPriority.TOWERS)
+        state = wm.unitManager.issuePriorityOrder(state, setOf("p_inf2"), com.example.game.model.AttackPriority.ECONOMIC)
+        state = wm.combatManager.updateCombat(state, 0.2f)
+        assertEquals("e_tower", state.units.first { it.id == "p_inf1" }.targetEntityId)
+        assertEquals("e_farm", state.units.first { it.id == "p_inf2" }.targetEntityId)
+
+        // 2. Group Target Attack focuses both units on one target
+        state = wm.unitManager.issueGroupTargetAttackOrder(state, setOf("p_inf1", "p_inf2"), "e_tower", enemyTower.centerX, enemyTower.centerY)
+        assertEquals("e_tower", state.units.first { it.id == "p_inf1" }.targetEntityId)
+        assertEquals("e_tower", state.units.first { it.id == "p_inf2" }.targetEntityId)
+
+        // 3. Hold Position keeps unit stationary and won't chase out-of-range enemies
+        state = wm.unitManager.issueHoldPositionOrder(state, setOf("p_inf1"))
+        val uHold = state.units.first { it.id == "p_inf1" }
+        assertEquals(UnitActivity.HOLDING, uHold.activity)
+        assertEquals(com.example.game.model.UnitStance.HOLD_POSITION, uHold.stance)
+        state = wm.unitManager.updateUnits(state, wm.chunkManager, 0.5f)
+        assertEquals(uHold.x, state.units.first { it.id == "p_inf1" }.x, 0.05f)
+
+        // 4. Stop resets activity & target
+        state = wm.unitManager.issueStopOrder(state, setOf("p_inf1"))
+        assertEquals(UnitActivity.IDLE, state.units.first { it.id == "p_inf1" }.activity)
+        assertEquals(com.example.game.model.UnitStance.NORMAL, state.units.first { it.id == "p_inf1" }.stance)
+
+        // 5. Guard Location sets GUARD stance & anchor coords
+        state = wm.unitManager.issueGuardLocationOrder(state, setOf("p_inf1"), home.centerX + 3f, home.centerY)
+        val uGuard = state.units.first { it.id == "p_inf1" }
+        assertEquals(UnitActivity.GUARDING, uGuard.activity)
+        assertEquals(com.example.game.model.UnitStance.GUARD, uGuard.stance)
+        assertTrue(uGuard.guardX != null && uGuard.guardY != null)
+
+        // 6. Attack Move marks isAttackMoving and stores destination
+        state = wm.unitManager.issueAttackMoveOrder(state, setOf("p_inf2"), enemyHome.centerX, enemyHome.centerY)
+        val uAM = state.units.first { it.id == "p_inf2" }
+        assertTrue(uAM.isAttackMoving)
+        assertTrue(uAM.attackMoveX != null && uAM.attackMoveY != null)
+
+        // 7. Request Reinforcements dispatches idle reserve soldier inside kingdom
+        state = wm.requestReinforcements(state, enemyHome.centerX, enemyHome.centerY, setOf("p_inf1", "p_inf2"))
+        assertTrue(state.units.first { it.id == "p_res" }.isAttackMoving)
+
+        // 8. Retreat sends unit back toward home territory
+        state = wm.unitManager.issueRetreatOrder(state, setOf("p_inf2"))
+        assertEquals(UnitActivity.RETREATING, state.units.first { it.id == "p_inf2" }.activity)
+
+        // 9. Moshi round-trip preserves new fields (copper, coal, warStartedAt, stance, attackPriority, guardX/Y, isAttackMoving)
+        val moshi = com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+        val adapter = moshi.adapter(com.example.game.model.GameState::class.java)
+        val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(state)))!!
+        assertEquals(state.playerKingdom.resources.copper, restored.playerKingdom.resources.copper)
+        assertEquals(state.playerKingdom.resources.coal, restored.playerKingdom.resources.coal)
+        assertEquals(state.playerKingdom.warStartedAt, restored.playerKingdom.warStartedAt, 0.01f)
+        assertEquals(com.example.game.model.UnitStance.GUARD, restored.units.first { it.id == "p_inf1" }.stance)
+        assertEquals(com.example.game.model.AttackPriority.TOWERS, restored.units.first { it.id == "p_inf1" }.attackPriority)
+        assertTrue(restored.units.first { it.id == "p_res" }.isAttackMoving)
+
+        // 10. Recall and reload surviving troops into Roc
+        val reloaded = wm.recallAndReloadIntoRoc(state, Faction.PLAYER)
+        assertTrue("Surviving military troops should be loaded into Roc", reloaded.playerRoc.loadedUnitIds.isNotEmpty())
+        assertTrue(reloaded.playerRoc.isRecalling)
+        assertEquals(PeaceWarState.RETURNING_TO_PEACE, reloaded.playerKingdom.peaceWarState)
     }
 }
