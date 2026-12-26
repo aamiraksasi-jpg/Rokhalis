@@ -230,6 +230,43 @@ fun WorldCanvas(
             if (!isVisibleOrPlayer) continue
             val topLeft = toScreen(b.tileX.toFloat(), b.tileY.toFloat())
             drawClassicBuilding(b, topLeft, tilePx, b.id == selectedBuildingId, time, textMeasurer)
+
+            // Clear on-map protection state badges above Town Centers and Settlement Centers
+            if (b.isComplete && (b.type == com.example.game.model.BuildingType.TOWN_CENTER || b.type == com.example.game.model.BuildingType.SETTLEMENT_CENTER)) {
+                val k = gameState.kingdom(b.faction)
+                val (badgeText, badgeColor) = if (b.type == com.example.game.model.BuildingType.SETTLEMENT_CENTER) {
+                    "مستوطنة مكشوفة" to com.example.ui.theme.AmberReturning
+                } else {
+                    when {
+                        k.defeated -> "مهزومة" to com.example.ui.theme.CrimsonEnemy
+                        k.peaceWarState == com.example.game.model.PeaceWarState.PEACE -> "محمية (سلام)" to com.example.ui.theme.EmeraldPeace
+                        k.peaceWarState == com.example.game.model.PeaceWarState.WAR -> "مكشوفة! (حرب)" to com.example.ui.theme.CrimsonEnemy
+                        else -> "عودة للحماية" to com.example.ui.theme.AmberReturning
+                    }
+                }
+                val bw = if (b.type == com.example.game.model.BuildingType.SETTLEMENT_CENTER) 96f else 84f
+                val bx = topLeft.x + (b.sizeTiles * tilePx - bw) * 0.5f
+                val by = topLeft.y - 24f
+                drawRoundRect(
+                    color = Color(0xDD1A1510),
+                    topLeft = Offset(bx, by),
+                    size = androidx.compose.ui.geometry.Size(bw, 17f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f, 8f)
+                )
+                drawRoundRect(
+                    color = badgeColor,
+                    topLeft = Offset(bx, by),
+                    size = androidx.compose.ui.geometry.Size(bw, 17f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f, 8f),
+                    style = Stroke(width = 1.3f)
+                )
+                drawText(
+                    textMeasurer = textMeasurer,
+                    text = badgeText,
+                    topLeft = Offset(bx + 8f, by + 1.5f),
+                    style = TextStyle(color = badgeColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                )
+            }
         }
 
         // 4.5. Functional Rally Point Flags & connector lines

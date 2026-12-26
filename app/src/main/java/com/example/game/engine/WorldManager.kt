@@ -25,9 +25,9 @@ class WorldManager {
     val pathfindingManager = PathfindingManager()
     val agricultureManager = AgricultureManager()
     val buildingManager = BuildingManager(resourceManager, territoryManager)
-    val unitManager = UnitManager(pathfindingManager, resourceManager, agricultureManager, territoryManager)
+    val unitManager = UnitManager(pathfindingManager, resourceManager, agricultureManager, territoryManager, peaceWarManager)
     val combatManager = CombatManager(peaceWarManager)
-    val deploymentManager = DeploymentManager(peaceWarManager)
+    val deploymentManager = DeploymentManager(peaceWarManager, territoryManager)
     val researchManager = ResearchManager(resourceManager)
     val aiManager = AIManager(
         buildingManager = buildingManager,

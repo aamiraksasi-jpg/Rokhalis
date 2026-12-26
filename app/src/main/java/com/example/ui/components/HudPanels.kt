@@ -224,15 +224,15 @@ fun TopResourceHud(
                             modifier = Modifier.size(14.dp)
                         )
                         val label = when {
-                            peaceState == PeaceWarState.PEACE -> "سلام • إعلان الحرب"
-                            peaceState == PeaceWarState.WAR && peaceCooldownSec > 0 -> "حرب • هدنة بعد ${peaceCooldownSec}ث"
-                            peaceState == PeaceWarState.WAR -> "حرب نشطة • طلب سلام"
+                            peaceState == PeaceWarState.PEACE -> "محمية (سلام) • إعلان الحرب"
+                            peaceState == PeaceWarState.WAR && peaceCooldownSec > 0 -> "تحذير: المملكة مكشوفة! • هدنة بعد ${peaceCooldownSec}ث"
+                            peaceState == PeaceWarState.WAR -> "تحذير: المملكة مكشوفة! (حرب) • طلب سلام"
                             peaceState == PeaceWarState.RETURNING_TO_PEACE -> {
                                 val parts = buildList {
                                     if (outsideMilitaryCount > 0) add("$outsideMilitaryCount بالخارج")
                                     if (peaceCooldownSec > 0) add("${peaceCooldownSec}ث")
                                 }
-                                if (parts.isNotEmpty()) "عودة للسلام (${parts.joinToString(" • ")})" else "استعادة السلام..."
+                                if (parts.isNotEmpty()) "عودة للحماية (${parts.joinToString(" • ")})" else "جاري استعادة الحماية..."
                             }
                             else -> peaceState.labelAr
                         }
@@ -570,12 +570,17 @@ fun BuildingSelectionCard(
                 Text("قيد الإنشاء: ${(building.buildProgress * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium, color = SkyRocGlow)
                 LinearProgressIndicator(progress = { building.buildProgress }, modifier = Modifier.fillMaxWidth(), color = RoyalGold)
             } else {
-                // Settlement Center expansion action
+                // Settlement Center expansion action & protection notice
                 if (building.type == BuildingType.SETTLEMENT_CENTER && owningSettlement != null) {
                     val nextPrice = GameConfig.nextTerritoryPriceGold(owningSettlement.purchasesCount)
                     Surface(color = WalnutWoodMid, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(owningSettlement.nameAr, style = MaterialTheme.typography.labelLarge, color = BrightGold)
+                            Text(
+                                "مستوطنة غير محمية بالسلام — احمِها بالأسوار والبوابات والأبراج والجنود",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberReturning
+                            )
                             Button(
                                 onClick = { onExpandSettlement(owningSettlement.id) },
                                 colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = ObsidianSolid),
@@ -586,6 +591,27 @@ fun BuildingSelectionCard(
                                 Text("توسيع حدود المستوطنة ($nextPrice ذهب)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             }
                         }
+                    }
+                }
+
+                // Fortification tactical info (Walls & Gates)
+                if (building.type == BuildingType.WALL) {
+                    Surface(color = CarvedStoneMid, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "سور دفاعي صلب: يمنع مرور الوحدات البرية ويحمي المستوطنات والمملكة من الغزوات",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BrightGold,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                } else if (building.type == BuildingType.GATE) {
+                    Surface(color = CarvedStoneMid, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "بوابة حصينة: تسمح بمرور قواتك وعمالك بحرية وتمنع دخول الأعداء حتى تُدمّر",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldPeace,
+                            modifier = Modifier.padding(8.dp)
+                        )
                     }
                 }
 
@@ -947,7 +973,8 @@ fun BuildMenuPanel(
 ) {
     val categories = listOf(
         "مبانٍ اقتصادية" to listOf(BuildingType.FARM, BuildingType.STORAGE, BuildingType.MARKET, BuildingType.HOUSE),
-        "مبانٍ عسكرية" to listOf(BuildingType.BARRACKS, BuildingType.TOWER),
+        "تحصينات ودفاع" to listOf(BuildingType.WALL, BuildingType.GATE, BuildingType.TOWER),
+        "مبانٍ عسكرية" to listOf(BuildingType.BARRACKS),
         "استيطان وتوسّع" to listOf(BuildingType.SETTLEMENT_CENTER, BuildingType.ROC_NEST)
     )
     Surface(

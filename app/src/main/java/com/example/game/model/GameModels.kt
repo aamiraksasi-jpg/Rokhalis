@@ -59,6 +59,8 @@ enum class BuildingType(val labelAr: String) {
     FARM("مزرعة"),
     BARRACKS("ثكنة عسكرية"),
     TOWER("برج دفاعي"),
+    WALL("سور حجري"),
+    GATE("بوابة حصينة"),
     ROC_NEST("عش الرخ")
 }
 
@@ -445,12 +447,13 @@ data class KingdomState(
     val defeated: Boolean = false
 ) {
     fun researchLevel(type: ResearchType): Int = researchLevels[type] ?: 0
+    fun mainTerritories(): List<Territory> = listOf(territory) + purchasedTerritories
     fun allTerritories(): List<Territory> =
         listOf(territory) + purchasedTerritories + settlements.flatMap { it.allTerritories() }
+    fun containsMainKingdomPoint(x: Float, y: Float): Boolean =
+        territory.contains(x, y) || purchasedTerritories.any { it.contains(x, y) }
     fun containsPoint(x: Float, y: Float): Boolean =
-        territory.contains(x, y) ||
-            purchasedTerritories.any { it.contains(x, y) } ||
-            settlements.any { it.containsPoint(x, y) }
+        containsMainKingdomPoint(x, y) || settlements.any { it.containsPoint(x, y) }
 }
 
 @JsonClass(generateAdapter = true)

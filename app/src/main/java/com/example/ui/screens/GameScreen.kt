@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.height
@@ -101,6 +102,7 @@ fun GameScreen(
 
     BackHandler {
         when {
+            uiState.pendingWarWarning != null -> viewModel.cancelPendingDeployment()
             uiState.commandMode != CommandMode.NORMAL -> viewModel.cancelCommandMode()
             uiState.activePanel != ActivePanel.NONE -> viewModel.setPanel(ActivePanel.NONE)
             else -> viewModel.togglePause()
@@ -215,6 +217,63 @@ fun GameScreen(
                 // Active command mode instruction banner
                 if (uiState.commandMode != CommandMode.NORMAL) {
                     CommandModeBanner(uiState.commandMode) { viewModel.cancelCommandMode() }
+                }
+
+                // Clear vulnerability / returning-to-peace / enemy-exposed status banners
+                if (gameState.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.WAR && !gameState.playerKingdom.defeated) {
+                    Surface(
+                        color = com.example.ui.theme.CrimsonEnemy.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.2.dp, BrightGold),
+                        modifier = Modifier.testTag("kingdom_vulnerable_banner")
+                    ) {
+                        Text(
+                            "تحذير: مملكتك مكشوفة للغزو والهجوم حتى يعود جيشك ويستقر الوضع",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = com.example.ui.theme.ParchmentText,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                } else if (gameState.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.RETURNING_TO_PEACE && !gameState.playerKingdom.defeated) {
+                    val details = buildList {
+                        if (outsideCount > 0) add("قوات بالخارج: $outsideCount")
+                        if (peaceCooldownSec > 0) add("مهلة السلام: ${peaceCooldownSec}ث")
+                    }.joinToString(" • ")
+                    Surface(
+                        color = com.example.ui.theme.AmberReturning.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.2.dp, CarvedStoneDark),
+                        modifier = Modifier.testTag("kingdom_returning_banner")
+                    ) {
+                        Text(
+                            if (details.isNotEmpty()) "عودة للحماية ($details) — تجنّب القتال لاستعادة السلام"
+                            else "عودة للحماية: انتظر هدوء القتال لاستعادة السلام الكامل",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CarvedStoneDark,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                } else if (
+                    gameState.enemyKingdom.peaceWarState == com.example.game.model.PeaceWarState.WAR &&
+                    !gameState.enemyKingdom.defeated &&
+                    gameState.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.PEACE
+                ) {
+                    Surface(
+                        color = com.example.ui.theme.AmberReturning.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.2.dp, CarvedStoneDark),
+                        modifier = Modifier.testTag("enemy_exposed_banner")
+                    ) {
+                        Text(
+                            "المملكة المعادية مكشوفة الآن بسبب خروج جيشها!",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CarvedStoneDark,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
                 // Live status toast pill
@@ -548,6 +607,63 @@ fun GameScreen(
                             onClose = { viewModel.setPanel(ActivePanel.NONE) }
                         )
                         ActivePanel.NONE -> Unit
+                    }
+                }
+            }
+
+            // Pre-deployment Arabic War Warning Confirmation Dialog
+            if (uiState.pendingWarWarning != null) {
+                Surface(
+                    color = CarvedStoneDark.copy(alpha = 0.98f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(2.2.dp, CrimsonEnemy),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .widthIn(max = 420.dp)
+                        .padding(12.dp)
+                        .testTag("war_deployment_warning_dialog")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "تحذير: خروج الجيش يفعّل حالة الحرب",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = BrightGold,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "إرسال أي وحدة عسكرية خارج حدود مملكتك أو مستوطناتك سيُعطّل حماية السلام فوراً ويُعرّض مملكتك الرئيسية للغزو والهجوم حتى تعود جميع القوات وينتهي القتال وتنقضي مهلة السلام.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ParchmentText
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = { viewModel.cancelPendingDeployment() },
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPeace, contentColor = ObsidianSolid),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("cancel_war_deploy_btn")
+                            ) {
+                                Text("إلغاء (البقاء في السلام)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = { viewModel.confirmPendingDeployment() },
+                                colors = ButtonDefaults.buttonColors(containerColor = CrimsonEnemy, contentColor = ParchmentText),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("confirm_war_deploy_btn")
+                            ) {
+                                Text("متابعة وإرسال القوات", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }

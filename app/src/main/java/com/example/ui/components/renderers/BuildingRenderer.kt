@@ -89,6 +89,8 @@ fun DrawScope.drawClassicBuilding(
         BuildingType.FARM -> drawFarm(topLeft, w, h, b.level, b.farmState?.stage ?: CropStage.EMPTY, outline, time, alpha)
         BuildingType.BARRACKS -> drawBarracks(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
         BuildingType.TOWER -> drawWatchTower(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
+        BuildingType.WALL -> drawWall(topLeft, w, h, b.level, teamColor, teamBright, outline, alpha)
+        BuildingType.GATE -> drawGate(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
         BuildingType.ROC_NEST -> drawRocNest(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
     }
 
@@ -660,6 +662,97 @@ private fun DrawScope.drawRocNest(
             drawCircle(teamColor.copy(alpha = alpha), radius = w * 0.06f, center = p)
             drawCircle(BrightGold.copy(alpha = alpha), radius = w * 0.03f, center = p)
         }
+    }
+}
+
+private fun DrawScope.drawWall(
+    tl: Offset,
+    w: Float,
+    h: Float,
+    level: Int,
+    teamColor: Color,
+    teamBright: Color,
+    outline: Color,
+    alpha: Float
+) {
+    val bodyColor = (if (level >= 3) Color(0xFF8E8D8A) else if (level >= 2) StoneMasonry else Color(0xFFA0957E)).copy(alpha = alpha)
+    val baseColor = StoneMasonryDark.copy(alpha = alpha)
+
+    // Heavy stone base plinth
+    drawRect(baseColor, Offset(tl.x + w * 0.02f, tl.y + h * 0.62f), Size(w * 0.96f, h * 0.34f))
+    // Main masonry wall block
+    drawRect(bodyColor, Offset(tl.x + w * 0.04f, tl.y + h * 0.16f), Size(w * 0.92f, h * 0.66f))
+    drawRect(outline, Offset(tl.x + w * 0.04f, tl.y + h * 0.16f), Size(w * 0.92f, h * 0.66f), style = Stroke(1.8f))
+
+    // Mortar lines / stone courses
+    drawLine(outline.copy(alpha = 0.45f), Offset(tl.x + w * 0.06f, tl.y + h * 0.42f), Offset(tl.x + w * 0.94f, tl.y + h * 0.42f), strokeWidth = 1.2f)
+    drawLine(outline.copy(alpha = 0.45f), Offset(tl.x + w * 0.50f, tl.y + h * 0.18f), Offset(tl.x + w * 0.50f, tl.y + h * 0.42f), strokeWidth = 1.2f)
+    drawLine(outline.copy(alpha = 0.45f), Offset(tl.x + w * 0.28f, tl.y + h * 0.42f), Offset(tl.x + w * 0.28f, tl.y + h * 0.72f), strokeWidth = 1.2f)
+    drawLine(outline.copy(alpha = 0.45f), Offset(tl.x + w * 0.74f, tl.y + h * 0.42f), Offset(tl.x + w * 0.74f, tl.y + h * 0.72f), strokeWidth = 1.2f)
+
+    // Battlements / crenellations
+    drawBattlements(tl.x + w * 0.04f, tl.y + h * 0.18f, w * 0.92f, h * 0.16f, bodyColor, outline, if (level >= 2) 3 else 2)
+
+    // Iron reinforcement band on level 3
+    if (level >= 3) {
+        drawRect(Color(0xFF455A64).copy(alpha = alpha), Offset(tl.x + w * 0.04f, tl.y + h * 0.58f), Size(w * 0.92f, h * 0.09f))
+    }
+    // Team color trim stripe
+    drawRect(teamColor.copy(alpha = alpha), Offset(tl.x + w * 0.06f, tl.y + h * 0.28f), Size(w * 0.88f, h * 0.08f))
+    drawLine(teamBright.copy(alpha = alpha), Offset(tl.x + w * 0.06f, tl.y + h * 0.36f), Offset(tl.x + w * 0.94f, tl.y + h * 0.36f), strokeWidth = 1.1f)
+}
+
+private fun DrawScope.drawGate(
+    tl: Offset,
+    w: Float,
+    h: Float,
+    level: Int,
+    teamColor: Color,
+    teamBright: Color,
+    outline: Color,
+    time: Float,
+    alpha: Float
+) {
+    val stone = (if (level >= 3) Color(0xFF8C8C88) else StoneMasonry).copy(alpha = alpha)
+    val towerDark = StoneMasonryDark.copy(alpha = alpha)
+
+    // Left and right flanking gatehouse bastions
+    val pillarW = w * 0.26f
+    drawRect(towerDark, Offset(tl.x + w * 0.02f, tl.y + h * 0.14f), Size(pillarW, h * 0.78f))
+    drawRect(stone, Offset(tl.x + w * 0.04f, tl.y + h * 0.12f), Size(pillarW - 2f, h * 0.72f))
+    drawRect(outline, Offset(tl.x + w * 0.04f, tl.y + h * 0.12f), Size(pillarW - 2f, h * 0.72f), style = Stroke(1.8f))
+    drawBattlements(tl.x + w * 0.04f, tl.y + h * 0.14f, pillarW - 2f, h * 0.12f, stone, outline, 2)
+
+    val rx = tl.x + w * 0.72f
+    drawRect(towerDark, Offset(rx, tl.y + h * 0.14f), Size(pillarW, h * 0.78f))
+    drawRect(stone, Offset(rx + 2f, tl.y + h * 0.12f), Size(pillarW - 2f, h * 0.72f))
+    drawRect(outline, Offset(rx + 2f, tl.y + h * 0.12f), Size(pillarW - 2f, h * 0.72f), style = Stroke(1.8f))
+    drawBattlements(rx + 2f, tl.y + h * 0.14f, pillarW - 2f, h * 0.12f, stone, outline, 2)
+
+    // Overhead stone bridge arch connecting the two bastions
+    drawRect(stone, Offset(tl.x + w * 0.24f, tl.y + h * 0.16f), Size(w * 0.52f, h * 0.24f))
+    drawRect(outline, Offset(tl.x + w * 0.24f, tl.y + h * 0.16f), Size(w * 0.52f, h * 0.24f), style = Stroke(1.6f))
+    drawRect(teamColor.copy(alpha = alpha), Offset(tl.x + w * 0.24f, tl.y + h * 0.24f), Size(w * 0.52f, h * 0.09f))
+
+    // Openable timber/iron portcullis archway (distinct from solid wall)
+    val gateX = tl.x + w * 0.28f
+    val gateY = tl.y + h * 0.40f
+    val gateW = w * 0.44f
+    val gateH = h * 0.46f
+    drawRoundRect(Color(0xFF3E2716).copy(alpha = 0.88f * alpha), Offset(gateX, gateY), Size(gateW, gateH), CornerRadius(6f, 6f))
+    // Iron portcullis bars
+    val barColor = (if (level >= 2) Color(0xFFB0BEC5) else Color(0xFF6D4C41)).copy(alpha = alpha)
+    for (i in 1..3) {
+        val bx = gateX + gateW * (i / 4f)
+        drawLine(barColor, Offset(bx, gateY), Offset(bx, gateY + gateH * 0.72f), strokeWidth = 2.2f)
+    }
+    drawLine(barColor, Offset(gateX, gateY + gateH * 0.32f), Offset(gateX + gateW, gateY + gateH * 0.32f), strokeWidth = 2.2f)
+    drawLine(teamBright.copy(alpha = 0.85f * alpha), Offset(gateX, gateY + gateH * 0.74f), Offset(gateX + gateW, gateY + gateH * 0.74f), strokeWidth = 2.0f)
+
+    // Friendly twin banners on top of gatehouse
+    if (level >= 2) {
+        drawBanner(tl.x + w * 0.16f, tl.y + h * 0.12f, h * 0.24f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
+        drawBanner(tl.x + w * 0.84f, tl.y + h * 0.12f, h * 0.24f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
     }
 }
 

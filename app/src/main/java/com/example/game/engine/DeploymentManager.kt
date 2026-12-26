@@ -15,7 +15,8 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 class DeploymentManager(
-    private val peaceWarManager: PeaceWarManager
+    private val peaceWarManager: PeaceWarManager,
+    private val territoryManager: TerritoryManager = TerritoryManager()
 ) {
 
     fun loadMilitaryUnitsIntoRoc(
@@ -96,8 +97,14 @@ class DeploymentManager(
             } else state
         }
 
-        val clampedX = dropX.coerceIn(2f, state.worldWidth - 2f)
-        val clampedY = dropY.coerceIn(2f, state.worldHeight - 2f)
+        val rawClampedX = dropX.coerceIn(2f, state.worldWidth - 2f)
+        val rawClampedY = dropY.coerceIn(2f, state.worldHeight - 2f)
+        val wasBlockedByProtection = territoryManager.isInEnemyProtectedMainKingdom(state, faction, rawClampedX, rawClampedY)
+        val (clampedX, clampedY) = if (wasBlockedByProtection) {
+            territoryManager.findSafePointOutsideProtectedKingdom(state, faction, rawClampedX, rawClampedY, buffer = 1.25f)
+        } else {
+            rawClampedX to rawClampedY
+        }
 
         val unitById = state.units.associateBy { it.id }
         val sortedQueue = roc.loadedUnitIds
@@ -114,7 +121,7 @@ class DeploymentManager(
         val deployment = ActiveDeployment(
             dropX = clampedX,
             dropY = clampedY,
-            attackTargetId = attackTargetId,
+            attackTargetId = if (wasBlockedByProtection) null else attackTargetId,
             targetX = clampedX,
             targetY = clampedY,
             queue = sortedQueue,
@@ -134,19 +141,20 @@ class DeploymentManager(
         var next = if (faction == Faction.PLAYER) {
             state.copy(
                 playerRoc = updatedRoc,
-                statusMessageAr = "انطلق الرخ للإنزال الجوي على دفعات حسب الأولوية!"
+                statusMessageAr = if (wasBlockedByProtection) {
+                    "مملكة العدو محمية بالسلام — سيتم الإنزال خارج حدودها للمراقبة فقط"
+                } else {
+                    "انطلق الرخ للإنزال الجوي على دفعات حسب الأولوية!"
+                }
             )
         } else {
             state.copy(enemyRoc = updatedRoc)
         }
 
-        // Deploying near enemy territory escalates to WAR automatically if deploying outside home territory
-        val enemyFaction = if (faction == Faction.PLAYER) Faction.ENEMY else Faction.PLAYER
-        val enemyT = next.kingdom(enemyFaction).territory
-        if (hypot(clampedX - enemyT.centerX, clampedY - enemyT.centerY) <= enemyT.radius + 6f) {
-            if (next.kingdom(faction).peaceWarState == PeaceWarState.PEACE) {
-                next = peaceWarManager.declareWar(next, faction)
-            }
+        // Offensive deployment outside own territory automatically exposes ONLY the deploying kingdom to WAR
+        val isOutsideOwnTerritory = !territoryManager.isInsideKingdom(next, faction, clampedX, clampedY)
+        if (isOutsideOwnTerritory) {
+            next = peaceWarManager.exposeKingdomForOffensive(next, faction)
         }
         return next
     }
@@ -197,15 +205,23 @@ class DeploymentManager(
                     lx = snapped.first
                     ly = snapped.second
                 }
+                if (territoryManager.isInEnemyProtectedMainKingdom(state, faction, lx, ly)) {
+                    val safe = territoryManager.findSafePointOutsideProtectedKingdom(state, faction, lx, ly, buffer = 1.15f)
+                    lx = safe.first
+                    ly = safe.second
+                }
                 val isOutside = !state.kingdom(faction).containsPoint(lx, ly)
+                val enemyExposed = !state.kingdom(enemyFaction).defeated &&
+                    (state.kingdom(enemyFaction).peaceWarState != PeaceWarState.PEACE ||
+                        state.kingdom(enemyFaction).settlements.isNotEmpty())
                 u.copy(
                     x = lx,
                     y = ly,
-                    activity = if (isOutside && enemyTC != null) UnitActivity.ATTACKING else UnitActivity.IDLE,
+                    activity = if (isOutside && enemyTC != null && enemyExposed) UnitActivity.ATTACKING else UnitActivity.IDLE,
                     isDeployedOutside = isOutside,
-                    targetEntityId = dep.attackTargetId,
-                    targetX = if (isOutside) enemyTC?.centerX else null,
-                    targetY = if (isOutside) enemyTC?.centerY else null,
+                    targetEntityId = if (enemyExposed) dep.attackTargetId else null,
+                    targetX = if (isOutside && enemyExposed) enemyTC?.centerX else null,
+                    targetY = if (isOutside && enemyExposed) enemyTC?.centerY else null,
                     path = emptyList()
                 )
             }

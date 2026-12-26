@@ -12,16 +12,19 @@ import com.example.game.model.UnitEntity
 class PeaceWarManager(private val territoryManager: TerritoryManager) {
 
     /**
-     * Peace Protection Rule:
-     * Enemies can ALWAYS observe (vision is unaffected).
-     * Enemies CANNOT attack or damage buildings or units inside a kingdom whose state is PEACE.
-     * In WAR, RETURNING_TO_PEACE, or after DEFEAT, protection is disabled.
+     * Fundamental Kingdom Protection Rules:
+     * 1) Main kingdoms (core territory + purchased adjacent land) are fully protected in PEACE.
+     * 2) Enemies may ALWAYS observe/scout a protected kingdom, but CANNOT attack its buildings,
+     *    walls, gates, towers, workers, or soldiers, nor invade inside its borders.
+     * 3) External SETTLEMENTS do NOT receive absolute kingdom protection — they rely on walls,
+     *    gates, towers, and military garrisons, and can be attacked/conquered during operations.
+     * 4) In WAR, RETURNING_TO_PEACE, or after DEFEAT, kingdom protection is disabled.
      */
     fun isBuildingProtected(state: GameState, target: Building): Boolean {
         val k = state.kingdom(target.faction)
         if (k.defeated) return false
         return k.peaceWarState == PeaceWarState.PEACE &&
-            territoryManager.isInsideKingdom(state, target.faction, target.centerX, target.centerY)
+            territoryManager.isInsideMainKingdom(state, target.faction, target.centerX, target.centerY)
     }
 
     fun isUnitProtected(state: GameState, target: UnitEntity): Boolean {
@@ -29,7 +32,34 @@ class PeaceWarManager(private val territoryManager: TerritoryManager) {
         val k = state.kingdom(target.faction)
         if (k.defeated) return false
         return k.peaceWarState == PeaceWarState.PEACE &&
-            territoryManager.isInsideKingdom(state, target.faction, target.x, target.y)
+            territoryManager.isInsideMainKingdom(state, target.faction, target.x, target.y)
+    }
+
+    fun isKingdomExposed(state: GameState, faction: Faction): Boolean {
+        val k = state.kingdom(faction)
+        return !k.defeated && k.peaceWarState != PeaceWarState.PEACE
+    }
+
+    /**
+     * Automatically disables protection for a single kingdom when it sends its army outside
+     * its own territory (main kingdom + owned settlements) for an offensive operation.
+     * A peaceful defending kingdom stays protected until it also commits an offensive or war is declared.
+     */
+    fun exposeKingdomForOffensive(state: GameState, faction: Faction): GameState {
+        val k = state.kingdom(faction)
+        if (k.defeated || k.peaceWarState == PeaceWarState.WAR) return state
+        val updated = k.copy(
+            peaceWarState = PeaceWarState.WAR,
+            warDeclaredBySelf = true,
+            warStartedAt = state.elapsedTime,
+            peaceReturnRequested = false
+        )
+        val msg = if (faction == Faction.PLAYER) {
+            "تحذير: مملكتك مكشوفة للهجوم الآن! تم تعطيل الحماية بسبب خروج الجيش"
+        } else {
+            "تحذير: خرج جيش المملكة المعادية للهجوم — مملكتها مكشوفة الآن!"
+        }
+        return state.withKingdom(updated).copy(statusMessageAr = msg)
     }
 
     fun declareWar(
@@ -57,9 +87,9 @@ class PeaceWarManager(private val territoryManager: TerritoryManager) {
             peaceReturnRequested = false
         )
         val msg = if (attacker == Faction.PLAYER) {
-            "تم إعلان الحرب ضد المملكة المعادية! الحماية معطّلة الآن"
+            "تحذير: تم إعلان الحرب! مملكتك والمملكة المعادية مكشوفتان للهجوم الآن"
         } else {
-            "أعلن العدو الحرب! استعد للدفاع عن مملكتك"
+            "تحذير: أعلن العدو الحرب! استعد للدفاع عن مملكتك"
         }
         return state.copy(
             playerKingdom = pK,
@@ -80,11 +110,14 @@ class PeaceWarManager(private val territoryManager: TerritoryManager) {
         val cooldown = remainingPeaceCooldownSec(next, faction).toInt()
         val msg = if (faction == Faction.PLAYER) {
             buildString {
-                append("عودة للسلام: ")
+                append("عودة للحماية: ")
                 if (outside > 0) append("أعد $outside وحدة خارج الحدود")
                 if (outside > 0 && cooldown > 0) append(" • ")
-                if (cooldown > 0) append("مهلة الانتظار ${cooldown}ث")
-                if (outside == 0 && cooldown == 0) append("جاري استعادة الحماية...")
+                if (cooldown > 0) append("انتظار ${cooldown}ث")
+                if (outside == 0 && cooldown == 0) {
+                    if (hasActiveCombat(next, faction)) append("القتال لا يزال نشطاً")
+                    else append("جاري استعادة الحماية...")
+                }
             }
         } else next.statusMessageAr
         return next.copy(statusMessageAr = msg)
@@ -98,6 +131,10 @@ class PeaceWarManager(private val territoryManager: TerritoryManager) {
         return maxOf(combatRem, minWarRem)
     }
 
+    /**
+     * Counts surviving military units deployed outside own territory (main kingdom + owned settlements).
+     * Garrisons inside owned settlements do NOT expose the main kingdom; an empty scouting Roc also does NOT.
+     */
     fun countDeployedUnitsOutside(state: GameState, faction: Faction): Int {
         val roc = state.roc(faction)
         val loadedCount = roc.loadedUnitIds.size
@@ -107,7 +144,30 @@ class PeaceWarManager(private val territoryManager: TerritoryManager) {
                 u.activity != UnitActivity.LOADED_IN_ROC &&
                 !territoryManager.isInsideKingdom(state, faction, u.x, u.y)
         }
-        return outsideOnGround + (if (!territoryManager.isInsideKingdom(state, faction, roc.x, roc.y) && loadedCount > 0) loadedCount else 0)
+        val rocOutsideWithArmy = loadedCount > 0 && !territoryManager.isInsideKingdom(state, faction, roc.x, roc.y)
+        return outsideOnGround + (if (rocOutsideWithArmy) loadedCount else 0)
+    }
+
+    /**
+     * Returns true if active combat is still happening involving this kingdom
+     * (in-flight projectiles, actively attacking units, or hostile invaders inside the main kingdom).
+     */
+    fun hasActiveCombat(state: GameState, faction: Faction): Boolean {
+        val enemyFaction = if (faction == Faction.PLAYER) Faction.ENEMY else Faction.PLAYER
+        val hasProjectiles = state.projectiles.any { it.faction == faction || it.faction == enemyFaction }
+        if (hasProjectiles) return true
+        val hasInvaders = state.units.any { u ->
+            u.faction == enemyFaction &&
+                u.type.isMilitary &&
+                u.activity != UnitActivity.LOADED_IN_ROC &&
+                territoryManager.isInsideMainKingdom(state, faction, u.x, u.y)
+        }
+        if (hasInvaders) return true
+        return state.units.any { u ->
+            u.faction == faction &&
+                u.type.isMilitary &&
+                u.activity == UnitActivity.ATTACKING
+        }
     }
 
     fun updateStates(state: GameState): GameState {
@@ -119,17 +179,24 @@ class PeaceWarManager(private val territoryManager: TerritoryManager) {
 
     private fun updateSingleKingdom(state: GameState, faction: Faction): GameState {
         val k = state.kingdom(faction)
-        if (k.defeated || k.peaceWarState == PeaceWarState.PEACE) return state
+        if (k.defeated) return state
 
-        // Peace can ONLY be restored if:
-        // 1) Peace return was explicitly requested
-        // 2) Minimum war duration has passed (prevents instant declare-war/peace exploitation)
-        // 3) No combat has occurred within PEACE_COMBAT_COOLDOWN_SEC
-        // 4) ZERO surviving military units remain outside kingdom boundaries (or loaded outside)
+        // 1. Auto-WAR activation when a PEACE-protected kingdom sends its army outside territory
+        if (k.peaceWarState == PeaceWarState.PEACE) {
+            val outsideUnits = countDeployedUnitsOutside(state, faction)
+            if (outsideUnits > 0) {
+                return exposeKingdomForOffensive(state, faction)
+            }
+            return state
+        }
+
+        // 2. Restore protection ONLY when ALL surviving deployed troops return, ALL combat ends,
+        //    no enemy invaders remain inside the main kingdom, and cooldown expires.
         if (k.peaceWarState == PeaceWarState.RETURNING_TO_PEACE) {
             val cooldownDone = remainingPeaceCooldownSec(state, faction) <= 0f
             val outsideUnits = countDeployedUnitsOutside(state, faction)
-            if (cooldownDone && outsideUnits == 0) {
+            val combatActive = hasActiveCombat(state, faction)
+            if (cooldownDone && outsideUnits == 0 && !combatActive) {
                 val restored: KingdomState = k.copy(
                     peaceWarState = PeaceWarState.PEACE,
                     peaceReturnRequested = false,
@@ -141,7 +208,8 @@ class PeaceWarManager(private val territoryManager: TerritoryManager) {
                     !otherK.defeated &&
                         otherK.peaceWarState != PeaceWarState.PEACE &&
                         remainingPeaceCooldownSec(state, otherFaction) <= 0f &&
-                        countDeployedUnitsOutside(state, otherFaction) == 0
+                        countDeployedUnitsOutside(state, otherFaction) == 0 &&
+                        !hasActiveCombat(state, otherFaction)
 
                 var updated = state.withKingdom(restored)
                 if (shouldAlsoRestoreOther) {
@@ -154,7 +222,7 @@ class PeaceWarManager(private val territoryManager: TerritoryManager) {
                     )
                 }
                 val msg = if (faction == Faction.PLAYER) {
-                    "تم استعادة السلام والحماية الإقليمية للمملكة"
+                    "تم استعادة السلام والحماية الكاملة لمملكتك"
                 } else state.statusMessageAr
                 return updated.copy(statusMessageAr = msg)
             }
@@ -162,9 +230,22 @@ class PeaceWarManager(private val territoryManager: TerritoryManager) {
         return state
     }
 
+    /**
+     * Records live combat activity and prevents protection exploits by resetting the cooldown
+     * and keeping any RETURNING_TO_PEACE kingdom back in WAR while combat is ongoing.
+     */
     fun recordCombat(state: GameState, faction: Faction): GameState {
         val k = state.kingdom(faction)
-        val updated = k.copy(lastCombatTime = state.elapsedTime)
+        val nextPeaceState = if (k.peaceWarState == PeaceWarState.RETURNING_TO_PEACE) {
+            PeaceWarState.WAR
+        } else {
+            k.peaceWarState
+        }
+        val updated = k.copy(
+            lastCombatTime = state.elapsedTime,
+            peaceWarState = nextPeaceState,
+            peaceReturnRequested = if (nextPeaceState == PeaceWarState.WAR) false else k.peaceReturnRequested
+        )
         return state.withKingdom(updated)
     }
 }

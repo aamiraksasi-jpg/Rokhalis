@@ -19,7 +19,8 @@ class UnitManager(
     private val pathfindingManager: PathfindingManager,
     private val resourceManager: ResourceManager,
     private val agricultureManager: AgricultureManager,
-    private val territoryManager: TerritoryManager
+    private val territoryManager: TerritoryManager,
+    private val peaceWarManager: PeaceWarManager? = null
 ) {
 
     /**
@@ -99,14 +100,14 @@ class UnitManager(
 
                 UnitActivity.GUARDING -> {
                     if (u.targetX != null && u.targetY != null) {
-                        u = moveAlongTarget(u, chunks, moveSpeed, dt)
+                        u = moveAlongTarget(u, state, chunks, moveSpeed, dt)
                     }
                     val outside = !territoryManager.isInsideKingdom(state, u.faction, u.x, u.y)
                     u = u.copy(isDeployedOutside = outside)
                 }
 
                 UnitActivity.MOVING -> {
-                    u = moveAlongTarget(u, chunks, moveSpeed, dt)
+                    u = moveAlongTarget(u, state, chunks, moveSpeed, dt)
                     val outside = !territoryManager.isInsideKingdom(state, u.faction, u.x, u.y)
                     u = u.copy(isDeployedOutside = outside)
                     if (u.targetX == null) {
@@ -123,7 +124,7 @@ class UnitManager(
                     if (territoryManager.isInsideKingdom(state, u.faction, u.x, u.y)) {
                         u = u.copy(activity = UnitActivity.IDLE, targetX = null, targetY = null, path = emptyList(), isDeployedOutside = false)
                     } else {
-                        u = moveAlongTarget(u, chunks, moveSpeed * 1.1f, dt)
+                        u = moveAlongTarget(u, state, chunks, moveSpeed * 1.1f, dt)
                         u = u.copy(isDeployedOutside = true)
                     }
                 }
@@ -134,7 +135,7 @@ class UnitManager(
                     if (tx != null && ty != null) {
                         val dist = hypot(tx - u.x, ty - u.y)
                         if (dist > def.attackRange * 0.9f) {
-                            u = moveAlongTarget(u, chunks, moveSpeed, dt)
+                            u = moveAlongTarget(u, state, chunks, moveSpeed, dt)
                         }
                     }
                     u = u.copy(isDeployedOutside = !territoryManager.isInsideKingdom(state, u.faction, u.x, u.y))
@@ -148,7 +149,7 @@ class UnitManager(
                         val b = buildings[bIdx]
                         val dist = hypot(b.centerX - u.x, b.centerY - u.y)
                         if (dist > b.sizeTiles * 0.65f + 0.9f) {
-                            u = moveAlongTarget(u.copy(targetX = b.centerX, targetY = b.centerY), chunks, moveSpeed, dt)
+                            u = moveAlongTarget(u.copy(targetX = b.centerX, targetY = b.centerY), state, chunks, moveSpeed, dt)
                         } else {
                             buildings[bIdx] = b.copy(hp = (b.hp + dt * 22f * gatherMult).coerceAtMost(b.maxHp))
                         }
@@ -174,7 +175,7 @@ class UnitManager(
                         val b = buildings[bIdx]
                         val dist = hypot(b.centerX - u.x, b.centerY - u.y)
                         if (dist > b.sizeTiles * 0.65f + 0.9f) {
-                            u = moveAlongTarget(u.copy(targetX = b.centerX, targetY = b.centerY), chunks, moveSpeed, dt)
+                            u = moveAlongTarget(u.copy(targetX = b.centerX, targetY = b.centerY), state, chunks, moveSpeed, dt)
                         } else {
                             val bDef = GameConfig.BUILDING_DEFS[b.type]
                             val buildTime = bDef?.buildTimeSec ?: 8f
@@ -201,7 +202,7 @@ class UnitManager(
                     } else {
                         val dist = hypot(farm.centerX - u.x, farm.centerY - u.y)
                         if (dist > 1.3f) {
-                            u = moveAlongTarget(u.copy(targetX = farm.centerX, targetY = farm.centerY), chunks, moveSpeed, dt)
+                            u = moveAlongTarget(u.copy(targetX = farm.centerX, targetY = farm.centerY), state, chunks, moveSpeed, dt)
                         }
                     }
                 }
@@ -220,7 +221,7 @@ class UnitManager(
                         val ny = node.tileY + 0.5f
                         val dist = hypot(nx - u.x, ny - u.y)
                         if (dist > 1.35f) {
-                            u = moveAlongTarget(u.copy(targetX = nx, targetY = ny), chunks, moveSpeed, dt)
+                            u = moveAlongTarget(u.copy(targetX = nx, targetY = ny), state, chunks, moveSpeed, dt)
                         } else {
                             val rDef = GameConfig.RESOURCE_DEFS[node.type]
                             val siteDef = GameConfig.resourceSiteLevelDef(node.level)
@@ -255,7 +256,7 @@ class UnitManager(
                     } else {
                         val dist = hypot(storage.centerX - u.x, storage.centerY - u.y)
                         if (dist > storage.sizeTiles * 0.65f + 1.0f) {
-                            u = moveAlongTarget(u.copy(targetX = storage.centerX, targetY = storage.centerY), chunks, moveSpeed, dt)
+                            u = moveAlongTarget(u.copy(targetX = storage.centerX, targetY = storage.centerY), state, chunks, moveSpeed, dt)
                         } else {
                             val cType = u.carryingType
                             val cAmt = u.carryingAmount
@@ -317,7 +318,7 @@ class UnitManager(
             units[i] = u
         }
 
-        applySoftSeparation(units, state.worldWidth, state.worldHeight)
+        applySoftSeparation(units, state)
 
         return state.copy(
             units = units,
@@ -360,7 +361,7 @@ class UnitManager(
         } ?: candidates.firstOrNull()
     }
 
-    private fun moveAlongTarget(u: UnitEntity, chunks: ChunkManager, speed: Float, dt: Float): UnitEntity {
+    private fun moveAlongTarget(u: UnitEntity, state: GameState, chunks: ChunkManager, speed: Float, dt: Float): UnitEntity {
         val tx = u.targetX ?: return u
         val ty = u.targetY ?: return u
 
@@ -377,11 +378,33 @@ class UnitManager(
         val dist = hypot(dx, dy)
         val step = speed * dt
 
+        val alreadyInProtected = territoryManager.isInEnemyProtectedMainKingdom(state, u.faction, u.x, u.y)
+        val alreadyInFort = isBlockedByFortification(state, u.faction, u.x, u.y)
+
         return if (dist <= step + 0.08f) {
+            val nx = wp.x.coerceIn(0.6f, chunks.worldWidth - 0.6f)
+            val ny = wp.y.coerceIn(0.6f, chunks.worldHeight - 0.6f)
+            if (!alreadyInProtected && territoryManager.isInEnemyProtectedMainKingdom(state, u.faction, nx, ny)) {
+                return u.copy(
+                    targetX = null,
+                    targetY = null,
+                    path = emptyList(),
+                    isAttackMoving = false,
+                    attackMoveX = null,
+                    attackMoveY = null
+                )
+            }
+            if (!alreadyInFort && isBlockedByFortification(state, u.faction, nx, ny)) {
+                return u.copy(
+                    targetX = null,
+                    targetY = null,
+                    path = emptyList()
+                )
+            }
             val rest = path.drop(1)
             u.copy(
-                x = wp.x.coerceIn(0.6f, chunks.worldWidth - 0.6f),
-                y = wp.y.coerceIn(0.6f, chunks.worldHeight - 0.6f),
+                x = nx,
+                y = ny,
                 path = rest,
                 targetX = if (rest.isEmpty()) null else u.targetX,
                 targetY = if (rest.isEmpty()) null else u.targetY,
@@ -390,6 +413,23 @@ class UnitManager(
         } else {
             val nx = (u.x + (dx / dist) * step).coerceIn(0.6f, chunks.worldWidth - 0.6f)
             val ny = (u.y + (dy / dist) * step).coerceIn(0.6f, chunks.worldHeight - 0.6f)
+            if (!alreadyInProtected && territoryManager.isInEnemyProtectedMainKingdom(state, u.faction, nx, ny)) {
+                return u.copy(
+                    targetX = null,
+                    targetY = null,
+                    path = emptyList(),
+                    isAttackMoving = false,
+                    attackMoveX = null,
+                    attackMoveY = null
+                )
+            }
+            if (!alreadyInFort && isBlockedByFortification(state, u.faction, nx, ny)) {
+                return u.copy(
+                    targetX = null,
+                    targetY = null,
+                    path = emptyList()
+                )
+            }
             u.copy(
                 x = nx,
                 y = ny,
@@ -399,7 +439,27 @@ class UnitManager(
         }
     }
 
-    private fun applySoftSeparation(units: MutableList<UnitEntity>, worldW: Int, worldH: Int) {
+    /**
+     * Completed WALL blocks all ground units; completed GATE lets friendly units pass
+     * while blocking enemy units until destroyed.
+     */
+    fun isBlockedByFortification(state: GameState, faction: Faction, x: Float, y: Float): Boolean {
+        return state.buildings.any { b ->
+            if (!b.isComplete || b.hp <= 0f) return@any false
+            val blocksThisUnit = when (b.type) {
+                BuildingType.WALL -> true
+                BuildingType.GATE -> b.faction != faction
+                else -> false
+            }
+            blocksThisUnit &&
+                x >= b.tileX + 0.05f && x <= b.tileX + b.sizeTiles - 0.05f &&
+                y >= b.tileY + 0.05f && y <= b.tileY + b.sizeTiles - 0.05f
+        }
+    }
+
+    private fun applySoftSeparation(units: MutableList<UnitEntity>, state: GameState) {
+        val worldW = state.worldWidth
+        val worldH = state.worldHeight
         val count = units.size
         if (count < 2) return
         val maxCheck = minOf(count, 90)
@@ -423,20 +483,57 @@ class UnitManager(
                 }
             }
             if (px != 0f || py != 0f) {
-                units[i] = a.copy(
-                    x = (a.x + px).coerceIn(0.6f, worldW - 0.6f),
-                    y = (a.y + py).coerceIn(0.6f, worldH - 0.6f)
-                )
+                val nx = (a.x + px).coerceIn(0.6f, worldW - 0.6f)
+                val ny = (a.y + py).coerceIn(0.6f, worldH - 0.6f)
+                val alreadyProtected = territoryManager.isInEnemyProtectedMainKingdom(state, a.faction, a.x, a.y)
+                val alreadyInFort = isBlockedByFortification(state, a.faction, a.x, a.y)
+                val entersProtected = !alreadyProtected && territoryManager.isInEnemyProtectedMainKingdom(state, a.faction, nx, ny)
+                val entersFort = !alreadyInFort && isBlockedByFortification(state, a.faction, nx, ny)
+                if (!entersProtected && !entersFort) {
+                    units[i] = a.copy(x = nx, y = ny)
+                }
             }
         }
     }
 
+    private fun isTargetInsideProtectedMainKingdom(state: GameState, attackerFaction: Faction, targetId: String, tx: Float, ty: Float): Boolean {
+        val targetUnit = state.units.find { it.id == targetId }
+        if (targetUnit != null && targetUnit.faction != attackerFaction) {
+            return peaceWarManager?.isUnitProtected(state, targetUnit) == true
+        }
+        val targetBld = state.buildings.find { it.id == targetId }
+        if (targetBld != null && targetBld.faction != attackerFaction) {
+            return peaceWarManager?.isBuildingProtected(state, targetBld) == true
+        }
+        return territoryManager.isInEnemyProtectedMainKingdom(state, attackerFaction, tx, ty)
+    }
+
     fun issueMoveOrder(state: GameState, unitIds: Set<String>, destX: Float, destY: Float): GameState {
+        var blockedByPeace = false
+        val exposedFactions = mutableSetOf<Faction>()
         val updated = state.units.mapIndexed { idx, u ->
             if (u.id !in unitIds || u.activity == UnitActivity.LOADED_IN_ROC) u
             else {
+                val rawTx = destX.coerceIn(1f, state.worldWidth - 2f)
+                val rawTy = destY.coerceIn(1f, state.worldHeight - 2f)
+                val (safeBaseX, safeBaseY) = if (territoryManager.isInEnemyProtectedMainKingdom(state, u.faction, rawTx, rawTy)) {
+                    blockedByPeace = true
+                    territoryManager.findSafePointOutsideProtectedKingdom(state, u.faction, rawTx, rawTy, buffer = 1.15f)
+                } else {
+                    rawTx to rawTy
+                }
                 val offsetX = ((idx % 3) - 1) * 0.7f
                 val offsetY = ((idx / 3) % 3 - 1) * 0.7f
+                val tx = (safeBaseX + offsetX).coerceIn(1f, state.worldWidth - 2f)
+                val ty = (safeBaseY + offsetY).coerceIn(1f, state.worldHeight - 2f)
+                val finalPos = if (territoryManager.isInEnemyProtectedMainKingdom(state, u.faction, tx, ty)) {
+                    safeBaseX to safeBaseY
+                } else {
+                    tx to ty
+                }
+                if (u.type.isMilitary && !territoryManager.isInsideKingdom(state, u.faction, finalPos.first, finalPos.second)) {
+                    exposedFactions.add(u.faction)
+                }
                 u.copy(
                     activity = UnitActivity.MOVING,
                     stance = UnitStance.NORMAL,
@@ -445,40 +542,72 @@ class UnitManager(
                     isAttackMoving = false,
                     attackMoveX = null,
                     attackMoveY = null,
-                    targetX = (destX + offsetX).coerceIn(1f, state.worldWidth - 2f),
-                    targetY = (destY + offsetY).coerceIn(1f, state.worldHeight - 2f),
+                    targetX = finalPos.first,
+                    targetY = finalPos.second,
                     targetEntityId = null,
                     path = emptyList()
                 )
             }
         }
-        return state.copy(units = updated)
+        var next = state.copy(units = updated)
+        exposedFactions.forEach { faction ->
+            next = peaceWarManager?.exposeKingdomForOffensive(next, faction) ?: next
+        }
+        if (blockedByPeace) {
+            next = next.copy(statusMessageAr = "مملكة العدو محمية بالسلام — تم إيقاف الوحدات عند الحدود للمراقبة فقط")
+        }
+        return next
     }
 
     fun issueAttackMoveOrder(state: GameState, unitIds: Set<String>, destX: Float, destY: Float): GameState {
+        var blockedByPeace = false
+        val exposedFactions = mutableSetOf<Faction>()
         val updated = state.units.mapIndexed { idx, u ->
             if (u.id !in unitIds || u.activity == UnitActivity.LOADED_IN_ROC) u
             else {
+                val rawTx = destX.coerceIn(1f, state.worldWidth - 2f)
+                val rawTy = destY.coerceIn(1f, state.worldHeight - 2f)
+                val (safeBaseX, safeBaseY) = if (territoryManager.isInEnemyProtectedMainKingdom(state, u.faction, rawTx, rawTy)) {
+                    blockedByPeace = true
+                    territoryManager.findSafePointOutsideProtectedKingdom(state, u.faction, rawTx, rawTy, buffer = 1.15f)
+                } else {
+                    rawTx to rawTy
+                }
                 val offsetX = ((idx % 3) - 1) * 0.7f
                 val offsetY = ((idx / 3) % 3 - 1) * 0.7f
-                val tx = (destX + offsetX).coerceIn(1f, state.worldWidth - 2f)
-                val ty = (destY + offsetY).coerceIn(1f, state.worldHeight - 2f)
+                val tx = (safeBaseX + offsetX).coerceIn(1f, state.worldWidth - 2f)
+                val ty = (safeBaseY + offsetY).coerceIn(1f, state.worldHeight - 2f)
+                val finalPos = if (territoryManager.isInEnemyProtectedMainKingdom(state, u.faction, tx, ty)) {
+                    safeBaseX to safeBaseY
+                } else {
+                    tx to ty
+                }
+                if (u.type.isMilitary && !territoryManager.isInsideKingdom(state, u.faction, finalPos.first, finalPos.second)) {
+                    exposedFactions.add(u.faction)
+                }
                 u.copy(
                     activity = UnitActivity.MOVING,
                     stance = UnitStance.NORMAL,
                     guardX = null,
                     guardY = null,
                     isAttackMoving = true,
-                    attackMoveX = tx,
-                    attackMoveY = ty,
-                    targetX = tx,
-                    targetY = ty,
+                    attackMoveX = finalPos.first,
+                    attackMoveY = finalPos.second,
+                    targetX = finalPos.first,
+                    targetY = finalPos.second,
                     targetEntityId = null,
                     path = emptyList()
                 )
             }
         }
-        return state.copy(units = updated, statusMessageAr = "تم أمر الوحدات بالتحرك والهجوم")
+        var next = state.copy(units = updated, statusMessageAr = "تم أمر الوحدات بالتحرك والهجوم")
+        exposedFactions.forEach { faction ->
+            next = peaceWarManager?.exposeKingdomForOffensive(next, faction) ?: next
+        }
+        if (blockedByPeace) {
+            next = next.copy(statusMessageAr = "مملكة العدو محمية بالسلام — تم إيقاف الهجوم عند الحدود")
+        }
+        return next
     }
 
     fun issueHoldPositionOrder(state: GameState, unitIds: Set<String>): GameState {
@@ -522,15 +651,26 @@ class UnitManager(
     }
 
     fun issueGuardLocationOrder(state: GameState, unitIds: Set<String>, guardX: Float, guardY: Float): GameState {
-        val gx = guardX.coerceIn(1f, state.worldWidth - 2f)
-        val gy = guardY.coerceIn(1f, state.worldHeight - 2f)
+        val rawGx = guardX.coerceIn(1f, state.worldWidth - 2f)
+        val rawGy = guardY.coerceIn(1f, state.worldHeight - 2f)
+        var blockedByPeace = false
+        val exposedFactions = mutableSetOf<Faction>()
         val updated = state.units.mapIndexed { idx, u ->
             if (u.id !in unitIds || u.activity == UnitActivity.LOADED_IN_ROC) u
             else {
+                val (gx, gy) = if (territoryManager.isInEnemyProtectedMainKingdom(state, u.faction, rawGx, rawGy)) {
+                    blockedByPeace = true
+                    territoryManager.findSafePointOutsideProtectedKingdom(state, u.faction, rawGx, rawGy, buffer = 1.15f)
+                } else {
+                    rawGx to rawGy
+                }
                 val offsetX = ((idx % 3) - 1) * 0.65f
                 val offsetY = ((idx / 3) % 3 - 1) * 0.65f
                 val ux = (gx + offsetX).coerceIn(1f, state.worldWidth - 2f)
                 val uy = (gy + offsetY).coerceIn(1f, state.worldHeight - 2f)
+                if (u.type.isMilitary && !territoryManager.isInsideKingdom(state, u.faction, ux, uy)) {
+                    exposedFactions.add(u.faction)
+                }
                 u.copy(
                     activity = UnitActivity.GUARDING,
                     stance = UnitStance.GUARD,
@@ -546,7 +686,14 @@ class UnitManager(
                 )
             }
         }
-        return state.copy(units = updated, statusMessageAr = "تم إسناد مهمة حراسة الموقع للوحدات المحددة")
+        var next = state.copy(units = updated, statusMessageAr = "تم إسناد مهمة حراسة الموقع للوحدات المحددة")
+        exposedFactions.forEach { faction ->
+            next = peaceWarManager?.exposeKingdomForOffensive(next, faction) ?: next
+        }
+        if (blockedByPeace) {
+            next = next.copy(statusMessageAr = "مملكة العدو محمية بالسلام — تم تمركز الحرس خارج حدودها")
+        }
+        return next
     }
 
     fun issueRetreatOrder(state: GameState, unitIds: Set<String>): GameState {
@@ -584,10 +731,19 @@ class UnitManager(
         tx: Float,
         ty: Float
     ): GameState {
+        val firstAttacker = state.units.firstOrNull { it.id in unitIds && it.type.isMilitary && it.activity != UnitActivity.LOADED_IN_ROC }
+            ?: return state.copy(statusMessageAr = "لا توجد وحدات عسكرية محددة للهجوم الجماعي")
+        if (isTargetInsideProtectedMainKingdom(state, firstAttacker.faction, targetId, tx, ty)) {
+            return state.copy(statusMessageAr = "هذه المملكة محمية بالسلام — يمكنك الاستكشاف فقط ولا يمكن مهاجمتها أو اختراق حدودها")
+        }
         var count = 0
+        val exposedFactions = mutableSetOf<Faction>()
         val updated = state.units.map { u ->
             if (u.id in unitIds && u.type.isMilitary && u.activity != UnitActivity.LOADED_IN_ROC) {
                 count++
+                if (!territoryManager.isInsideKingdom(state, u.faction, tx, ty)) {
+                    exposedFactions.add(u.faction)
+                }
                 u.copy(
                     activity = UnitActivity.ATTACKING,
                     stance = UnitStance.NORMAL,
@@ -603,10 +759,14 @@ class UnitManager(
                 )
             } else u
         }
-        return state.copy(
+        var next = state.copy(
             units = updated,
             statusMessageAr = if (count > 0) "هجوم جماعي مركز لـ $count وحدة على الهدف!" else "لا توجد وحدات عسكرية محددة للهجوم الجماعي"
         )
+        exposedFactions.forEach { faction ->
+            next = peaceWarManager?.exposeKingdomForOffensive(next, faction) ?: next
+        }
+        return next
     }
 
     fun issuePriorityOrder(
@@ -708,8 +868,17 @@ class UnitManager(
     }
 
     fun issueAttackOrder(state: GameState, unitIds: Set<String>, targetId: String, tx: Float, ty: Float): GameState {
+        val firstAttacker = state.units.firstOrNull { it.id in unitIds && it.activity != UnitActivity.LOADED_IN_ROC }
+            ?: return state
+        if (isTargetInsideProtectedMainKingdom(state, firstAttacker.faction, targetId, tx, ty)) {
+            return state.copy(statusMessageAr = "هذه المملكة محمية بالسلام — يمكنك الاستكشاف فقط ولا يمكن مهاجمتها أو اختراق حدودها")
+        }
+        val exposedFactions = mutableSetOf<Faction>()
         val updated = state.units.map { u ->
             if (u.id in unitIds && u.activity != UnitActivity.LOADED_IN_ROC) {
+                if (u.type.isMilitary && !territoryManager.isInsideKingdom(state, u.faction, tx, ty)) {
+                    exposedFactions.add(u.faction)
+                }
                 u.copy(
                     activity = UnitActivity.ATTACKING,
                     stance = UnitStance.NORMAL,
@@ -725,6 +894,10 @@ class UnitManager(
                 )
             } else u
         }
-        return state.copy(units = updated, statusMessageAr = "أُمر الجيش بالهجوم المباشر!")
+        var next = state.copy(units = updated, statusMessageAr = "أُمر الجيش بالهجوم المباشر!")
+        exposedFactions.forEach { faction ->
+            next = peaceWarManager?.exposeKingdomForOffensive(next, faction) ?: next
+        }
+        return next
     }
 }

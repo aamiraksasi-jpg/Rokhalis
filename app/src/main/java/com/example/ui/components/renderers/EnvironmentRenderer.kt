@@ -193,10 +193,11 @@ fun DrawScope.drawClassicTerritory(
     val c = toScreen(territory.centerX, territory.centerY)
     val r = territory.radius * tilePx
     val baseColor = if (faction == Faction.PLAYER) LapisGlow else CrimsonGlow
-    val ringColor = when (state) {
-        PeaceWarState.PEACE -> if (faction == Faction.PLAYER) EmeraldPeace else baseColor
-        PeaceWarState.RETURNING_TO_PEACE -> AmberReturning
-        PeaceWarState.WAR -> CrimsonEnemy
+    val ringColor = when {
+        isSettlement -> if (state == PeaceWarState.WAR) CrimsonEnemy else AmberReturning
+        state == PeaceWarState.PEACE -> if (faction == Faction.PLAYER) EmeraldPeace else baseColor
+        state == PeaceWarState.RETURNING_TO_PEACE -> AmberReturning
+        else -> CrimsonEnemy
     }
     val pulse = if (state == PeaceWarState.WAR) 0.62f + sin(time * 5f) * 0.25f else 0.78f
 
@@ -207,7 +208,7 @@ fun DrawScope.drawClassicTerritory(
         center = c,
         style = Stroke(
             width = if (isSettlement) 3.0f else 3.6f,
-            pathEffect = PathEffect.dashPathEffect(if (isSettlement) floatArrayOf(12f, 8f) else floatArrayOf(18f, 10f))
+            pathEffect = PathEffect.dashPathEffect(if (isSettlement) floatArrayOf(10f, 8f) else floatArrayOf(18f, 10f))
         )
     )
 }

@@ -50,6 +50,16 @@ data class CameraState(
     val zoom: Float = 1.0f
 )
 
+sealed class PendingDeploymentAction {
+    data class Move(val unitIds: Set<String>, val x: Float, val y: Float) : PendingDeploymentAction()
+    data class AttackMove(val unitIds: Set<String>, val x: Float, val y: Float) : PendingDeploymentAction()
+    data class Guard(val unitIds: Set<String>, val x: Float, val y: Float) : PendingDeploymentAction()
+    data class AttackEntity(val unitIds: Set<String>, val targetId: String, val x: Float, val y: Float) : PendingDeploymentAction()
+    data class GroupAttackEntity(val unitIds: Set<String>, val targetId: String, val x: Float, val y: Float) : PendingDeploymentAction()
+    data class Reinforcements(val destX: Float, val destY: Float, val excludeIds: Set<String>) : PendingDeploymentAction()
+    data class RocDeploy(val x: Float, val y: Float, val targetBuildingId: String?) : PendingDeploymentAction()
+}
+
 data class HudUiState(
     val screen: AppScreen = AppScreen.MENU,
     val isPaused: Boolean = false,
@@ -64,6 +74,7 @@ data class HudUiState(
     val idleWorkerCycleIndex: Int = 0,
     val commandMode: CommandMode = CommandMode.NORMAL,
     val pendingBuildingType: BuildingType? = null,
+    val pendingWarWarning: PendingDeploymentAction? = null,
     val activePanel: ActivePanel = ActivePanel.NONE,
     val toastAr: String? = null,
     val simSpeed: Float = 1.0f
@@ -377,6 +388,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         worldX in (it.tileX - 0.5f)..(it.tileX + it.sizeTiles + 0.5f) &&
                         worldY in (it.tileY - 0.5f)..(it.tileY + it.sizeTiles + 0.5f)
                 }
+                if (shouldWarnBeforeExternalDeploy(gs, emptySet(), worldX, worldY, isRocDeploy = true)) {
+                    _uiState.update {
+                        it.copy(
+                            pendingWarWarning = PendingDeploymentAction.RocDeploy(worldX, worldY, enemyTarget?.id),
+                            commandMode = CommandMode.NORMAL
+                        )
+                    }
+                    return
+                }
                 val next = worldManager.deploymentManager.startWaveDeployment(
                     gs, Faction.PLAYER, worldX, worldY, enemyTarget?.id
                 )
@@ -396,6 +416,22 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         worldX in (it.tileX - 0.4f)..(it.tileX + it.sizeTiles + 0.4f) &&
                         worldY in (it.tileY - 0.4f)..(it.tileY + it.sizeTiles + 0.4f)
                 } else null
+                val destX = targetUnit?.x ?: targetBld?.centerX ?: worldX
+                val destY = targetUnit?.y ?: targetBld?.centerY ?: worldY
+                val targetProtected = when {
+                    targetUnit != null -> worldManager.peaceWarManager.isUnitProtected(gs, targetUnit)
+                    targetBld != null -> worldManager.peaceWarManager.isBuildingProtected(gs, targetBld)
+                    else -> false
+                }
+                if (!targetProtected && shouldWarnBeforeExternalDeploy(gs, st.selectedUnitIds, destX, destY)) {
+                    val action = when {
+                        targetUnit != null -> PendingDeploymentAction.AttackEntity(st.selectedUnitIds, targetUnit.id, destX, destY)
+                        targetBld != null -> PendingDeploymentAction.AttackEntity(st.selectedUnitIds, targetBld.id, destX, destY)
+                        else -> PendingDeploymentAction.AttackMove(st.selectedUnitIds, worldX, worldY)
+                    }
+                    _uiState.update { it.copy(pendingWarWarning = action, commandMode = CommandMode.NORMAL) }
+                    return
+                }
                 val next = if (targetUnit != null) {
                     worldManager.unitManager.issueAttackOrder(gs, st.selectedUnitIds, targetUnit.id, targetUnit.x, targetUnit.y)
                 } else if (targetBld != null) {
@@ -417,6 +453,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         worldX in (it.tileX - 0.5f)..(it.tileX + it.sizeTiles + 0.5f) &&
                         worldY in (it.tileY - 0.5f)..(it.tileY + it.sizeTiles + 0.5f)
                 } else null
+                val destX = targetUnit?.x ?: targetBld?.centerX ?: worldX
+                val destY = targetUnit?.y ?: targetBld?.centerY ?: worldY
+                val targetId = targetUnit?.id ?: targetBld?.id
+                val targetProtected = when {
+                    targetUnit != null -> worldManager.peaceWarManager.isUnitProtected(gs, targetUnit)
+                    targetBld != null -> worldManager.peaceWarManager.isBuildingProtected(gs, targetBld)
+                    else -> false
+                }
+                if (targetId != null && !targetProtected && shouldWarnBeforeExternalDeploy(gs, st.selectedUnitIds, destX, destY)) {
+                    _uiState.update {
+                        it.copy(
+                            pendingWarWarning = PendingDeploymentAction.GroupAttackEntity(st.selectedUnitIds, targetId, destX, destY),
+                            commandMode = CommandMode.NORMAL
+                        )
+                    }
+                    return
+                }
                 val next = when {
                     targetUnit != null -> worldManager.unitManager.issueGroupTargetAttackOrder(
                         gs, st.selectedUnitIds, targetUnit.id, targetUnit.x, targetUnit.y
@@ -438,6 +491,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             CommandMode.ORDER_GUARD_LOCATION -> {
+                if (shouldWarnBeforeExternalDeploy(gs, st.selectedUnitIds, worldX, worldY)) {
+                    _uiState.update {
+                        it.copy(
+                            pendingWarWarning = PendingDeploymentAction.Guard(st.selectedUnitIds, worldX, worldY),
+                            commandMode = CommandMode.NORMAL
+                        )
+                    }
+                    return
+                }
                 val next = worldManager.unitManager.issueGuardLocationOrder(gs, st.selectedUnitIds, worldX, worldY)
                 _uiState.update { it.copy(gameState = next, commandMode = CommandMode.NORMAL, toastAr = next.statusMessageAr) }
                 return
@@ -576,6 +638,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     hypot(it.x - worldX, it.y - worldY) < 1.0f
             }
             if (enemyUnit != null) {
+                val protected = worldManager.peaceWarManager.isUnitProtected(gs, enemyUnit)
+                if (!protected && shouldWarnBeforeExternalDeploy(gs, st.selectedUnitIds, enemyUnit.x, enemyUnit.y)) {
+                    _uiState.update {
+                        it.copy(pendingWarWarning = PendingDeploymentAction.AttackEntity(st.selectedUnitIds, enemyUnit.id, enemyUnit.x, enemyUnit.y))
+                    }
+                    return
+                }
                 val next = worldManager.unitManager.issueAttackOrder(gs, st.selectedUnitIds, enemyUnit.id, enemyUnit.x, enemyUnit.y)
                 _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
                 return
@@ -587,6 +656,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     worldY in (it.tileY.toFloat())..(it.tileY + it.sizeTiles.toFloat())
             }
             if (enemyBld != null) {
+                val protected = worldManager.peaceWarManager.isBuildingProtected(gs, enemyBld)
+                if (!protected && shouldWarnBeforeExternalDeploy(gs, st.selectedUnitIds, enemyBld.centerX, enemyBld.centerY)) {
+                    _uiState.update {
+                        it.copy(pendingWarWarning = PendingDeploymentAction.AttackEntity(st.selectedUnitIds, enemyBld.id, enemyBld.centerX, enemyBld.centerY))
+                    }
+                    return
+                }
                 val next = worldManager.unitManager.issueAttackOrder(gs, st.selectedUnitIds, enemyBld.id, enemyBld.centerX, enemyBld.centerY)
                 _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
                 return
@@ -636,10 +712,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // 6. If units were selected and user tapped open terrain -> issue move order!
+        // 6. If units were selected and user tapped open terrain -> warn BEFORE moving military outside kingdom during PEACE!
         if (st.selectedUnitIds.isNotEmpty()) {
+            if (shouldWarnBeforeExternalDeploy(gs, st.selectedUnitIds, worldX, worldY)) {
+                _uiState.update {
+                    it.copy(pendingWarWarning = PendingDeploymentAction.Move(st.selectedUnitIds, worldX, worldY))
+                }
+                return
+            }
             val next = worldManager.unitManager.issueMoveOrder(gs, st.selectedUnitIds, worldX, worldY)
-            _uiState.update { it.copy(gameState = next) }
+            _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
         } else {
             _uiState.update { it.copy(selectedBuildingId = null, selectedResourceNodeId = null, selectedRoc = false) }
         }
@@ -844,8 +926,71 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val selectedUnits = gs.units.filter { it.id in st.selectedUnitIds && it.activity != UnitActivity.LOADED_IN_ROC }
         val destX = if (selectedUnits.isNotEmpty()) selectedUnits.map { it.x }.average().toFloat() else st.camera.centerX
         val destY = if (selectedUnits.isNotEmpty()) selectedUnits.map { it.y }.average().toFloat() else st.camera.centerY
+        val hasReserves = gs.units.any { u ->
+            u.faction == Faction.PLAYER &&
+                u.type.isMilitary &&
+                u.id !in st.selectedUnitIds &&
+                u.activity != UnitActivity.LOADED_IN_ROC &&
+                worldManager.territoryManager.isInsideKingdom(gs, Faction.PLAYER, u.x, u.y)
+        }
+        if (hasReserves && gs.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.PEACE &&
+            !worldManager.territoryManager.isInsideKingdom(gs, Faction.PLAYER, destX, destY)
+        ) {
+            _uiState.update {
+                it.copy(pendingWarWarning = PendingDeploymentAction.Reinforcements(destX, destY, st.selectedUnitIds))
+            }
+            return
+        }
         val next = worldManager.requestReinforcements(gs, destX, destY, st.selectedUnitIds)
         _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun shouldWarnBeforeExternalDeploy(
+        gs: GameState,
+        unitIds: Set<String>,
+        destX: Float,
+        destY: Float,
+        isRocDeploy: Boolean = false
+    ): Boolean {
+        if (gs.playerKingdom.defeated || gs.playerKingdom.peaceWarState != com.example.game.model.PeaceWarState.PEACE) {
+            return false
+        }
+        // Moving troops inside the main kingdom OR inside own settlements does NOT trigger war!
+        if (worldManager.territoryManager.isInsideKingdom(gs, Faction.PLAYER, destX, destY)) {
+            return false
+        }
+        return if (isRocDeploy) {
+            gs.playerRoc.loadedUnitIds.isNotEmpty()
+        } else {
+            gs.units.any { it.id in unitIds && it.faction == Faction.PLAYER && it.type.isMilitary && it.activity != UnitActivity.LOADED_IN_ROC }
+        }
+    }
+
+    fun confirmPendingDeployment() {
+        val st = _uiState.value
+        val gs = st.gameState ?: return
+        val action = st.pendingWarWarning ?: return
+        val next = when (action) {
+            is PendingDeploymentAction.Move ->
+                worldManager.unitManager.issueMoveOrder(gs, action.unitIds, action.x, action.y)
+            is PendingDeploymentAction.AttackMove ->
+                worldManager.unitManager.issueAttackMoveOrder(gs, action.unitIds, action.x, action.y)
+            is PendingDeploymentAction.Guard ->
+                worldManager.unitManager.issueGuardLocationOrder(gs, action.unitIds, action.x, action.y)
+            is PendingDeploymentAction.AttackEntity ->
+                worldManager.unitManager.issueAttackOrder(gs, action.unitIds, action.targetId, action.x, action.y)
+            is PendingDeploymentAction.GroupAttackEntity ->
+                worldManager.unitManager.issueGroupTargetAttackOrder(gs, action.unitIds, action.targetId, action.x, action.y)
+            is PendingDeploymentAction.Reinforcements ->
+                worldManager.requestReinforcements(gs, action.destX, action.destY, action.excludeIds)
+            is PendingDeploymentAction.RocDeploy ->
+                worldManager.deploymentManager.startWaveDeployment(gs, Faction.PLAYER, action.x, action.y, action.targetBuildingId)
+        }
+        _uiState.update { it.copy(gameState = next, pendingWarWarning = null, toastAr = next.statusMessageAr) }
+    }
+
+    fun cancelPendingDeployment() {
+        _uiState.update { it.copy(pendingWarWarning = null, toastAr = "تم الإلغاء — بقيت مملكتك تحت حماية السلام") }
     }
 
     fun recallAndReloadIntoRoc() {

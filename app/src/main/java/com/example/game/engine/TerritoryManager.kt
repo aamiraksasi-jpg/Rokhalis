@@ -14,6 +14,57 @@ class TerritoryManager {
         return !k.defeated && k.containsPoint(x, y)
     }
 
+    /**
+     * Checks whether a point lies inside the kingdom's MAIN territory (excluding external settlements).
+     * Absolute peace protection applies ONLY to the main kingdom, never to remote settlements.
+     */
+    fun isInsideMainKingdom(state: GameState, faction: Faction, x: Float, y: Float): Boolean {
+        val k = state.kingdom(faction)
+        return !k.defeated && k.containsMainKingdomPoint(x, y)
+    }
+
+    fun isInEnemyProtectedMainKingdom(
+        state: GameState,
+        moverFaction: Faction,
+        x: Float,
+        y: Float
+    ): Boolean {
+        val enemyFaction = if (moverFaction == Faction.PLAYER) Faction.ENEMY else Faction.PLAYER
+        val enemyK = state.kingdom(enemyFaction)
+        return !enemyK.defeated &&
+            enemyK.peaceWarState == com.example.game.model.PeaceWarState.PEACE &&
+            enemyK.containsMainKingdomPoint(x, y)
+    }
+
+    fun findSafePointOutsideProtectedKingdom(
+        state: GameState,
+        moverFaction: Faction,
+        x: Float,
+        y: Float,
+        buffer: Float = 1.1f
+    ): Pair<Float, Float> {
+        val enemyFaction = if (moverFaction == Faction.PLAYER) Faction.ENEMY else Faction.PLAYER
+        val enemyK = state.kingdom(enemyFaction)
+        if (enemyK.defeated || enemyK.peaceWarState != com.example.game.model.PeaceWarState.PEACE) {
+            return x to y
+        }
+        val hit = enemyK.mainTerritories().firstOrNull { it.contains(x, y) } ?: return x to y
+        var dx = x - hit.centerX
+        var dy = y - hit.centerY
+        val dist = hypot(dx, dy)
+        if (dist < 0.01f) {
+            dx = if (moverFaction == Faction.PLAYER) -1f else 1f
+            dy = 0f
+        } else {
+            dx /= dist
+            dy /= dist
+        }
+        val safeR = hit.radius + buffer
+        val sx = (hit.centerX + dx * safeR).coerceIn(1.5f, state.worldWidth - 2.5f)
+        val sy = (hit.centerY + dy * safeR).coerceIn(1.5f, state.worldHeight - 2.5f)
+        return sx to sy
+    }
+
     fun canPlaceBuilding(
         state: GameState,
         chunks: ChunkManager,

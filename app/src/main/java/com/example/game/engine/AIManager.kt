@@ -121,12 +121,12 @@ class AIManager(
             next = researchManager.performResearch(next, Faction.ENEMY, ResearchType.UNIT_ATTACK)
         }
 
-        // 5. Defend own territory if enemy military units invade
+        // 5. Defend own territory if enemy military units invade inside owned borders
         val invaders = next.units.filter {
             it.faction == Faction.PLAYER &&
                 it.type.isMilitary &&
                 it.activity != UnitActivity.LOADED_IN_ROC &&
-                hypot(it.x - home.centerX, it.y - home.centerY) < home.radius + 3f
+                hypot(it.x - home.centerX, it.y - home.centerY) <= home.radius
         }
         if (invaders.isNotEmpty()) {
             val threat = invaders.first()
@@ -141,7 +141,7 @@ class AIManager(
             next = next.copy(units = updated)
         }
 
-        // 6. Enemy Roc scouting & strategic wave deployment (respecting peace rules)
+        // 6. Enemy Roc scouting & strategic wave deployment (follows exact same protection & exposure rules)
         val enemyMilitary = next.units.filter { it.faction == Faction.ENEMY && it.type.isMilitary }
         val hasReadyNest = next.buildings.any { it.faction == Faction.ENEMY && it.type == BuildingType.ROC_NEST && it.isComplete }
 
@@ -150,11 +150,23 @@ class AIManager(
             hasReadyNest &&
             !next.aiState.isAttacking
         ) {
-            // Load enemy military into Enemy's UNIQUE Roc and deploy near Player territory border
+            // Load enemy military into Enemy's UNIQUE Roc.
+            // If Player's main kingdom is PEACE-protected, raid an unprotected Player settlement if available,
+            // otherwise stage just outside the protected main kingdom border.
+            // Launching outside AI's own territory automatically exposes AI's main kingdom to WAR.
             next = deploymentManager.loadMilitaryUnitsIntoRoc(next, Faction.ENEMY)
             val pHome = next.playerKingdom.territory
-            val dropX = (pHome.centerX + 8.5f).coerceIn(4f, next.worldWidth - 4f)
-            val dropY = (pHome.centerY - 2f).coerceIn(4f, next.worldHeight - 4f)
+            val playerProtected = next.playerKingdom.peaceWarState == PeaceWarState.PEACE && !next.playerKingdom.defeated
+            val targetSettlement = if (playerProtected) next.playerKingdom.settlements.firstOrNull() else null
+            val dropX = when {
+                targetSettlement != null -> targetSettlement.baseTerritory.centerX.coerceIn(4f, next.worldWidth - 4f)
+                playerProtected -> (pHome.centerX + pHome.radius + 1.5f).coerceIn(4f, next.worldWidth - 4f)
+                else -> (pHome.centerX + 8.5f).coerceIn(4f, next.worldWidth - 4f)
+            }
+            val dropY = when {
+                targetSettlement != null -> targetSettlement.baseTerritory.centerY.coerceIn(4f, next.worldHeight - 4f)
+                else -> (pHome.centerY - 2f).coerceIn(4f, next.worldHeight - 4f)
+            }
             next = deploymentManager.startWaveDeployment(next, Faction.ENEMY, dropX, dropY)
             next = next.copy(
                 aiState = next.aiState.copy(

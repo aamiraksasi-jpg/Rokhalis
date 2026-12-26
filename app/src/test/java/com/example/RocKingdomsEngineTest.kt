@@ -84,11 +84,13 @@ class RocKingdomsEngineTest {
         sReturn = wm.peaceWarManager.updateStates(sReturn)
         assertEquals(PeaceWarState.RETURNING_TO_PEACE, sReturn.playerKingdom.peaceWarState)
 
-        // Move unit back inside kingdom & satisfy combat cooldown + minimum war duration -> PEACE restored!
+        // Move unit back inside kingdom, clear enemy invader, & satisfy combat cooldown + minimum war duration -> PEACE restored!
         sReturn = sReturn.copy(
-            units = sReturn.units.map {
-                if (it.id == "p_outside") it.copy(x = state.playerKingdom.territory.centerX, y = state.playerKingdom.territory.centerY) else it
-            },
+            units = sReturn.units
+                .filterNot { it.id == enemyInf.id }
+                .map {
+                    if (it.id == "p_outside") it.copy(x = state.playerKingdom.territory.centerX, y = state.playerKingdom.territory.centerY) else it
+                },
             elapsedTime = maxOf(
                 sReturn.playerKingdom.lastCombatTime + GameConfig.PEACE_COMBAT_COOLDOWN_SEC,
                 sReturn.playerKingdom.warStartedAt + GameConfig.MIN_WAR_DURATION_SEC
@@ -1168,13 +1170,13 @@ class RocKingdomsEngineTest {
         val stlCenter = state.buildings.first { it.faction == Faction.PLAYER && it.type == BuildingType.SETTLEMENT_CENTER }
         assertEquals(stlCenter.id, state.playerKingdom.settlements.first().centerBuildingId)
 
-        // Complete the settlement center immediately & verify PEACE protection applies inside remote settlement
+        // Complete the settlement center immediately & verify settlements do NOT receive absolute PEACE protection
         state = state.copy(
             buildings = state.buildings.map {
                 if (it.id == stlCenter.id) it.copy(buildProgress = 1f, isComplete = true) else it
             }
         )
-        assertTrue("Remote settlement building should be protected during PEACE", wm.peaceWarManager.isBuildingProtected(state, stlCenter))
+        assertFalse("Remote settlement building must NOT receive absolute kingdom protection during PEACE", wm.peaceWarManager.isBuildingProtected(state, stlCenter))
 
         // 4. Expand the settlement's own border by purchasing adjacent land
         val expandX = goldParcel.centerX + goldParcel.radius + GameConfig.SETTLEMENT_EXPANSION_RADIUS * 0.45f
@@ -1233,5 +1235,305 @@ class RocKingdomsEngineTest {
         assertEquals(com.example.game.model.MatchOutcome.ONGOING, afterCenterKilled.outcome)
         assertTrue(afterCenterKilled.playerKingdom.settlements.isEmpty())
         assertEquals(null, afterCenterKilled.landParcels.first { it.id == goldParcel.id }.ownerFaction)
+    }
+
+    @Test
+    fun fundamentalKingdomProtectionExposureAndSettlementRules() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 4242L)
+        val pHome = state.playerKingdom.territory
+        val eHome = state.enemyKingdom.territory
+        val pTC = state.buildings.first { it.faction == Faction.PLAYER && it.type == BuildingType.TOWN_CENTER }
+        val eTC = state.buildings.first { it.faction == Faction.ENEMY && it.type == BuildingType.TOWN_CENTER }
+        val pWorker = state.units.first { it.faction == Faction.PLAYER && it.type == UnitType.WORKER }
+
+        // 1. Default PEACE protects main kingdom buildings and workers
+        assertEquals(PeaceWarState.PEACE, state.playerKingdom.peaceWarState)
+        assertEquals(PeaceWarState.PEACE, state.enemyKingdom.peaceWarState)
+        assertTrue(wm.peaceWarManager.isBuildingProtected(state, pTC))
+        assertTrue(wm.peaceWarManager.isBuildingProtected(state, eTC))
+        assertTrue(wm.peaceWarManager.isUnitProtected(state, pWorker))
+
+        // 2. Attacking a protected enemy main kingdom building is refused & does NOT invade
+        val pInf = UnitEntity(
+            id = "p_inf_test",
+            faction = Faction.PLAYER,
+            type = UnitType.INFANTRY,
+            x = eHome.centerX - eHome.radius - 0.3f,
+            y = eHome.centerY,
+            hp = 135f,
+            maxHp = 135f
+        )
+        state = state.copy(units = state.units + pInf)
+        val refusedAttack = wm.unitManager.issueAttackOrder(state, setOf(pInf.id), eTC.id, eTC.centerX, eTC.centerY)
+        assertEquals(UnitActivity.IDLE, refusedAttack.units.first { it.id == pInf.id }.activity)
+        assertTrue("Refusal message should mention peace protection", refusedAttack.statusMessageAr.contains("محمية"))
+
+        // Move order into protected enemy main kingdom clamps outside border AND ground step cannot cross in
+        val clampedMove = wm.unitManager.issueMoveOrder(state, setOf(pInf.id), eHome.centerX, eHome.centerY)
+        val mUnit = clampedMove.units.first { it.id == pInf.id }
+        assertFalse(
+            "Target inside protected enemy main kingdom must be clamped outside",
+            wm.territoryManager.isInsideMainKingdom(clampedMove, Faction.ENEMY, mUnit.targetX!!, mUnit.targetY!!)
+        )
+        // Moving outside own territory automatically exposes ONLY the offending kingdom (player) to WAR
+        assertEquals(PeaceWarState.WAR, clampedMove.playerKingdom.peaceWarState)
+        assertEquals("Peaceful enemy main kingdom must remain protected", PeaceWarState.PEACE, clampedMove.enemyKingdom.peaceWarState)
+
+        // Direct step enforcement: place enemy unit just outside protected player main kingdom aiming inward
+        val invaderOutside = UnitEntity(
+            id = "e_invader",
+            faction = Faction.ENEMY,
+            type = UnitType.INFANTRY,
+            x = pHome.centerX + pHome.radius + 0.15f,
+            y = pHome.centerY,
+            hp = 135f,
+            maxHp = 135f,
+            activity = UnitActivity.MOVING,
+            targetX = pHome.centerX,
+            targetY = pHome.centerY
+        )
+        val blockedStepState = wm.unitManager.updateUnits(
+            state.copy(
+                playerKingdom = state.playerKingdom.copy(peaceWarState = PeaceWarState.PEACE),
+                units = state.units + invaderOutside
+            ),
+            wm.chunkManager,
+            0.25f
+        )
+        val invaderAfter = blockedStepState.units.first { it.id == invaderOutside.id }
+        assertFalse(
+            "Enemy army must NOT step inside a PEACE-protected player main kingdom",
+            wm.territoryManager.isInsideMainKingdom(blockedStepState, Faction.PLAYER, invaderAfter.x, invaderAfter.y)
+        )
+
+        // 3. Settlements do NOT receive absolute protection during PEACE and can be attacked/damaged
+        val parcel = state.landParcels.first { it.ownerFaction == null }
+        var stlState = wm.purchaseRemoteParcel(
+            state.copy(playerKingdom = state.playerKingdom.copy(resources = state.playerKingdom.resources.copy(gold = 10000))),
+            parcel.id
+        )
+        val sCenter = com.example.game.model.Building(
+            id = "stl_center_test",
+            faction = Faction.PLAYER,
+            type = BuildingType.SETTLEMENT_CENTER,
+            tileX = parcel.centerX.toInt(),
+            tileY = parcel.centerY.toInt(),
+            sizeTiles = 2,
+            hp = 500f,
+            maxHp = 500f,
+            buildProgress = 1f,
+            isComplete = true
+        )
+        val eRaider = UnitEntity(
+            id = "e_raider",
+            faction = Faction.ENEMY,
+            type = UnitType.INFANTRY,
+            x = sCenter.centerX + 0.5f,
+            y = sCenter.centerY + 0.5f,
+            hp = 135f,
+            maxHp = 135f,
+            activity = UnitActivity.ATTACKING,
+            targetEntityId = sCenter.id,
+            targetX = sCenter.centerX,
+            targetY = sCenter.centerY
+        )
+        stlState = stlState.copy(
+            playerKingdom = stlState.playerKingdom.copy(peaceWarState = PeaceWarState.PEACE),
+            buildings = stlState.buildings + sCenter,
+            units = stlState.units + eRaider
+        )
+        assertFalse("Settlement Center must NOT be protected during PEACE", wm.peaceWarManager.isBuildingProtected(stlState, sCenter))
+        assertTrue("Main Town Center stays protected during PEACE", wm.peaceWarManager.isBuildingProtected(stlState, pTC))
+        val afterRaid = wm.combatManager.updateCombat(stlState, 0.5f)
+        val damagedCenter = afterRaid.buildings.first { it.id == sCenter.id }
+        assertTrue("Enemy raider must be able to damage unprotected settlement during PEACE", damagedCenter.hp < sCenter.hp)
+
+        // 4. Roc deployment outside enemy AI territory exposes ONLY the AI main kingdom
+        val eNest = com.example.game.model.Building(
+            id = "e_nest_test",
+            faction = Faction.ENEMY,
+            type = BuildingType.ROC_NEST,
+            tileX = eHome.centerX.toInt() + 2,
+            tileY = eHome.centerY.toInt(),
+            sizeTiles = 2,
+            hp = 400f,
+            maxHp = 400f,
+            buildProgress = 1f,
+            isComplete = true
+        )
+        val eArmy = UnitEntity("e_army_1", Faction.ENEMY, UnitType.INFANTRY, eHome.centerX, eHome.centerY, 135f, 135f)
+        var depState = state.copy(
+            playerKingdom = state.playerKingdom.copy(peaceWarState = PeaceWarState.PEACE),
+            enemyKingdom = state.enemyKingdom.copy(peaceWarState = PeaceWarState.PEACE),
+            buildings = state.buildings + eNest,
+            units = state.units + eArmy
+        )
+        depState = wm.deploymentManager.loadMilitaryUnitsIntoRoc(depState, Faction.ENEMY)
+        depState = wm.deploymentManager.startWaveDeployment(depState, Faction.ENEMY, pHome.centerX, pHome.centerY)
+        assertEquals("Enemy deploying outside its territory must enter WAR", PeaceWarState.WAR, depState.enemyKingdom.peaceWarState)
+        assertEquals("Defending player main kingdom remains PEACE-protected", PeaceWarState.PEACE, depState.playerKingdom.peaceWarState)
+        val depTarget = depState.enemyRoc.activeDeployment!!
+        assertFalse(
+            "Enemy Roc drop must be clamped outside protected player main kingdom",
+            wm.territoryManager.isInsideMainKingdom(depState, Faction.PLAYER, depTarget.targetX!!, depTarget.targetY!!)
+        )
+
+        // 5. RETURNING_TO_PEACE anti-exploit: blocked while troops outside, active projectiles, or cooldown running;
+        //    combat during RETURNING_TO_PEACE reverts back to WAR and resets lastCombatTime
+        val pSoldierOutside = UnitEntity("p_out", Faction.PLAYER, UnitType.INFANTRY, pHome.centerX + pHome.radius + 5f, pHome.centerY, 135f, 135f)
+        var expState = state.copy(
+            elapsedTime = 100f,
+            playerKingdom = state.playerKingdom.copy(peaceWarState = PeaceWarState.WAR, warStartedAt = 10f, lastCombatTime = 95f),
+            units = state.units + pSoldierOutside
+        )
+        expState = wm.peaceWarManager.requestReturnToPeace(expState, Faction.PLAYER)
+        assertEquals(PeaceWarState.RETURNING_TO_PEACE, expState.playerKingdom.peaceWarState)
+
+        // Active combat reverts RETURNING_TO_PEACE -> WAR
+        val combatDuringReturn = wm.peaceWarManager.recordCombat(expState.copy(elapsedTime = 120f), Faction.PLAYER)
+        assertEquals(PeaceWarState.WAR, combatDuringReturn.playerKingdom.peaceWarState)
+        assertEquals(120f, combatDuringReturn.playerKingdom.lastCombatTime, 0.01f)
+
+        // With all troops returned (remove both pSoldierOutside and earlier pInf) but cooldown still active -> cannot restore yet
+        var cooldownState = combatDuringReturn.copy(
+            elapsedTime = 122f,
+            units = combatDuringReturn.units.filterNot { it.id == pSoldierOutside.id || it.id == pInf.id }
+        )
+        cooldownState = wm.peaceWarManager.requestReturnToPeace(cooldownState, Faction.PLAYER)
+        cooldownState = wm.peaceWarManager.updateStates(cooldownState)
+        assertEquals(PeaceWarState.RETURNING_TO_PEACE, cooldownState.playerKingdom.peaceWarState)
+
+        // With troops returned, cooldown expired, BUT in-flight projectile still active -> cannot restore yet
+        val projState = cooldownState.copy(
+            elapsedTime = 120f + GameConfig.PEACE_COMBAT_COOLDOWN_SEC + 5f,
+            projectiles = listOf(com.example.game.model.Projectile(id = "p_live", faction = Faction.PLAYER, fromX = 10f, fromY = 10f, toX = 12f, toY = 12f, speed = 2f, targetId = "t1", damage = 10f))
+        )
+        assertEquals(PeaceWarState.RETURNING_TO_PEACE, wm.peaceWarManager.updateStates(projState).playerKingdom.peaceWarState)
+
+        // Once troops returned, NO combat/projectiles, and cooldown expired -> PEACE restored!
+        val clearState = wm.peaceWarManager.updateStates(projState.copy(projectiles = emptyList()))
+        assertEquals(PeaceWarState.PEACE, clearState.playerKingdom.peaceWarState)
+
+        // 6. Moshi save/restore preserves war/peace/exposure cleanly
+        val moshi = com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+        val adapter = moshi.adapter(com.example.game.model.GameState::class.java)
+        val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(depState)))!!
+        assertEquals(PeaceWarState.WAR, restored.enemyKingdom.peaceWarState)
+        assertEquals(PeaceWarState.PEACE, restored.playerKingdom.peaceWarState)
+    }
+
+    @Test
+    fun settlementsFortificationsWallsGatesAndGarrisonDefense() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 7777L)
+        val pHome = state.playerKingdom.territory
+        val eHome = state.enemyKingdom.territory
+
+        // Grant gold & materials to establish and fortify a settlement
+        state = state.copy(
+            playerKingdom = state.playerKingdom.copy(
+                resources = state.playerKingdom.resources.copy(gold = 10000, wood = 2000, stone = 2000, iron = 1000)
+            )
+        )
+        val parcel = state.landParcels.first { it.ownerFaction == null }
+        state = wm.purchaseRemoteParcel(state, parcel.id)
+        val stl = state.playerKingdom.settlements.first()
+
+        // 1. Find valid spots inside settlement and build WALL, GATE, and TOWER
+        fun findSpot(type: BuildingType): Pair<Int, Int> {
+            val cx = stl.baseTerritory.centerX.toInt()
+            val cy = stl.baseTerritory.centerY.toInt()
+            return (-4..4).flatMap { dy -> (-4..4).map { dx -> (cx + dx) to (cy + dy) } }
+                .first { (tx, ty) ->
+                    wm.territoryManager.canPlaceBuilding(state, wm.chunkManager, Faction.PLAYER, type, tx, ty)
+                }
+        }
+        val wallPos = findSpot(BuildingType.WALL)
+        state = wm.placePlayerBuilding(state, BuildingType.WALL, wallPos.first, wallPos.second)
+        val wallId = state.buildings.last().id
+
+        val gatePos = findSpot(BuildingType.GATE)
+        state = wm.placePlayerBuilding(state, BuildingType.GATE, gatePos.first, gatePos.second)
+        val gateId = state.buildings.last().id
+
+        val towerPos = findSpot(BuildingType.TOWER)
+        state = wm.placePlayerBuilding(state, BuildingType.TOWER, towerPos.first, towerPos.second)
+        val towerId = state.buildings.last().id
+
+        // Complete all three fortifications
+        state = state.copy(
+            buildings = state.buildings.map {
+                if (it.id in setOf(wallId, gateId, towerId)) it.copy(buildProgress = 1f, isComplete = true) else it
+            }
+        )
+        val wall = state.buildings.first { it.id == wallId }
+        val gate = state.buildings.first { it.id == gateId }
+        val tower = state.buildings.first { it.id == towerId }
+        assertEquals(BuildingType.WALL, wall.type)
+        assertEquals(BuildingType.GATE, gate.type)
+        assertEquals(BuildingType.TOWER, tower.type)
+        assertFalse("Settlement fortifications must remain raidable during PEACE", wm.peaceWarManager.isBuildingProtected(state, wall))
+        assertFalse("Settlement tower must remain raidable during PEACE", wm.peaceWarManager.isBuildingProtected(state, tower))
+
+        // 2. WALL blocks BOTH friendly and enemy ground units; GATE blocks ENEMY but lets FRIENDLY pass freely
+        assertTrue(wm.unitManager.isBlockedByFortification(state, Faction.PLAYER, wall.centerX, wall.centerY))
+        assertTrue(wm.unitManager.isBlockedByFortification(state, Faction.ENEMY, wall.centerX, wall.centerY))
+        assertFalse("Friendly troops must pass through own GATE", wm.unitManager.isBlockedByFortification(state, Faction.PLAYER, gate.centerX, gate.centerY))
+        assertTrue("Enemy troops must be blocked by player GATE", wm.unitManager.isBlockedByFortification(state, Faction.ENEMY, gate.centerX, gate.centerY))
+
+        // 3. Garrisoning soldiers INSIDE own settlement does NOT break main kingdom PEACE protection!
+        val garrison = UnitEntity(
+            id = "p_garrison",
+            faction = Faction.PLAYER,
+            type = UnitType.INFANTRY,
+            x = stl.baseTerritory.centerX,
+            y = stl.baseTerritory.centerY,
+            hp = 135f,
+            maxHp = 135f
+        )
+        state = state.copy(units = state.units + garrison)
+        state = wm.unitManager.issueGuardLocationOrder(state, setOf(garrison.id), stl.baseTerritory.centerX, stl.baseTerritory.centerY)
+        assertEquals("Garrisoned soldier inside own settlement must count as 0 outside", 0, wm.peaceWarManager.countDeployedUnitsOutside(state, Faction.PLAYER))
+        state = wm.peaceWarManager.updateStates(state)
+        assertEquals("Main kingdom must remain PEACE-protected with troops garrisoned in settlement", PeaceWarState.PEACE, state.playerKingdom.peaceWarState)
+
+        // 4. Sending a single military unit outside kingdom (for BOTH player and AI) automatically triggers WAR for ONLY that kingdom
+        val eScoutMil = UnitEntity(
+            id = "e_single_out",
+            faction = Faction.ENEMY,
+            type = UnitType.INFANTRY,
+            x = eHome.centerX + eHome.radius + 2f,
+            y = eHome.centerY,
+            hp = 135f,
+            maxHp = 135f
+        )
+        val afterEnemyOut = wm.peaceWarManager.updateStates(state.copy(units = state.units + eScoutMil))
+        assertEquals("AI kingdom must switch to WAR when a single military unit exits", PeaceWarState.WAR, afterEnemyOut.enemyKingdom.peaceWarState)
+        assertEquals("Player main kingdom must stay PEACE-protected", PeaceWarState.PEACE, afterEnemyOut.playerKingdom.peaceWarState)
+
+        // 5. Scouting around protected kingdom borders works without crossing inside
+        val safeScoutPoint = wm.territoryManager.findSafePointOutsideProtectedKingdom(state, Faction.ENEMY, pHome.centerX, pHome.centerY)
+        assertFalse(wm.territoryManager.isInsideMainKingdom(state, Faction.PLAYER, safeScoutPoint.first, safeScoutPoint.second))
+
+        // 6. Combat resuming during RETURNING_TO_PEACE switches kingdom back to WAR
+        val returning = state.copy(
+            elapsedTime = 50f,
+            playerKingdom = state.playerKingdom.copy(peaceWarState = PeaceWarState.RETURNING_TO_PEACE, peaceReturnRequested = true, warStartedAt = 10f)
+        )
+        val reverted = wm.peaceWarManager.recordCombat(returning, Faction.PLAYER)
+        assertEquals(PeaceWarState.WAR, reverted.playerKingdom.peaceWarState)
+
+        // 7. Moshi save/restore preserves WALL and GATE fortifications cleanly
+        val moshi = com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+        val adapter = moshi.adapter(com.example.game.model.GameState::class.java)
+        val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(state)))!!
+        assertTrue(restored.buildings.any { it.type == BuildingType.WALL })
+        assertTrue(restored.buildings.any { it.type == BuildingType.GATE })
+        assertTrue(restored.buildings.any { it.type == BuildingType.TOWER })
     }
 }

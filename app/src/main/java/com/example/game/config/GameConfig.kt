@@ -211,6 +211,24 @@ object GameConfig {
             attackCooldown = 1.35f,
             upgradeBaseCost = ResourceAmounts(stone = 85, iron = 40, gold = 40)
         ),
+        BuildingType.WALL to BuildingDef(
+            type = BuildingType.WALL,
+            sizeTiles = 1,
+            cost = ResourceAmounts(wood = 10, stone = 25),
+            buildTimeSec = 3.5f,
+            maxHp = 520f,
+            visionRadius = 3.5f,
+            upgradeBaseCost = ResourceAmounts(stone = 35, iron = 10)
+        ),
+        BuildingType.GATE to BuildingDef(
+            type = BuildingType.GATE,
+            sizeTiles = 2,
+            cost = ResourceAmounts(wood = 35, stone = 45, iron = 10),
+            buildTimeSec = 5.5f,
+            maxHp = 640f,
+            visionRadius = 5.0f,
+            upgradeBaseCost = ResourceAmounts(stone = 55, iron = 20, gold = 15)
+        ),
         BuildingType.ROC_NEST to BuildingDef(
             type = BuildingType.ROC_NEST,
             sizeTiles = 3,
