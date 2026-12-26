@@ -32,10 +32,12 @@ fun DrawScope.drawClassicUnit(
     pos: Offset,
     tilePx: Float,
     selected: Boolean,
-    time: Float
+    time: Float,
+    customTeamColor: Color? = null,
+    customTeamGlow: Color? = null
 ) {
-    val teamColor = if (u.faction == Faction.PLAYER) LapisPlayer else CrimsonEnemy
-    val teamBright = if (u.faction == Faction.PLAYER) LapisGlow else CrimsonGlow
+    val teamColor = customTeamColor ?: if (u.faction == Faction.PLAYER) LapisPlayer else CrimsonEnemy
+    val teamBright = customTeamGlow ?: if (u.faction == Faction.PLAYER) LapisGlow else CrimsonGlow
     val dir = if (u.facingRight) 1f else -1f
     val outline = Color(0xFF1E1812)
     val rad = tilePx * (if (u.type == UnitType.DEMOLITION) 0.42f else if (u.type == UnitType.WORKER) 0.36f else 0.38f)

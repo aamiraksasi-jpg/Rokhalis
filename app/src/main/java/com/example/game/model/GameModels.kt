@@ -276,11 +276,13 @@ data class Building(
     val lastCombatTime: Float = -999f,
     val upgradeRemainingSec: Float = 0f,
     val upgradeTotalSec: Float = 0f,
-    val rallyPoint: RallyPoint? = null
+    val rallyPoint: RallyPoint? = null,
+    val ownerKingdomId: String = ""
 ) {
     val centerX: Float get() = tileX + sizeTiles * 0.5f
     val centerY: Float get() = tileY + sizeTiles * 0.5f
     val isUpgrading: Boolean get() = upgradeRemainingSec > 0f
+    val effectiveKingdomId: String get() = effectiveKingdomId(faction, ownerKingdomId)
 }
 
 enum class UnitActivity {
@@ -337,8 +339,11 @@ data class UnitEntity(
     val guardY: Float? = null,
     val attackMoveX: Float? = null,
     val attackMoveY: Float? = null,
-    val isAttackMoving: Boolean = false
-)
+    val isAttackMoving: Boolean = false,
+    val ownerKingdomId: String = ""
+) {
+    val effectiveKingdomId: String get() = effectiveKingdomId(faction, ownerKingdomId)
+}
 
 @JsonClass(generateAdapter = true)
 data class DeploymentQueueItem(
@@ -386,46 +391,85 @@ data class RocState(
 data class Territory(
     val centerX: Float,
     val centerY: Float,
-    val radius: Float
+    val radius: Float,
+    val isSquare: Boolean = false
 ) {
     fun contains(x: Float, y: Float): Boolean {
         val dx = x - centerX
         val dy = y - centerY
-        return (dx * dx + dy * dy) <= radius * radius
+        return if (isSquare) {
+            kotlin.math.abs(dx) <= radius && kotlin.math.abs(dy) <= radius
+        } else {
+            (dx * dx + dy * dy) <= radius * radius
+        }
     }
 }
 
 @JsonClass(generateAdapter = true)
-data class LandParcel(
+data class ExpansionZone(
     val id: String,
     val zoneType: ResourceZoneType = ResourceZoneType.STANDARD,
     val centerX: Float,
     val centerY: Float,
-    val radius: Float,
-    val priceGold: Int,
-    val ownerFaction: Faction? = null,
-    val settlementId: String? = null
+    val radius: Float
 ) {
-    fun contains(x: Float, y: Float): Boolean {
-        val dx = x - centerX
-        val dy = y - centerY
-        return (dx * dx + dy * dy) <= radius * radius
-    }
+    fun contains(x: Float, y: Float): Boolean =
+        kotlin.math.abs(x - centerX) <= radius && kotlin.math.abs(y - centerY) <= radius
 }
+
+@JsonClass(generateAdapter = true)
+data class EnemyKingdomProfile(
+    val id: String,
+    val nameAr: String,
+    val colorHex: Long,
+    val glowColorHex: Long,
+    val capitalCenterX: Float,
+    val capitalCenterY: Float,
+    val resources: ResourceAmounts = ResourceAmounts(),
+    val isMainEnemy: Boolean = false,
+    val aiTimer: Float = 0f,
+    val nextAttackAt: Float = 85f,
+    val lastRaidedAt: Float = -999f,
+    val isCounterAttacking: Boolean = false,
+    val defeated: Boolean = false
+)
 
 @JsonClass(generateAdapter = true)
 data class Settlement(
     val id: String,
     val nameAr: String,
     val faction: Faction,
+    val ownerKingdomId: String = "",
+    val originalKingdomId: String? = null,
+    val zoneType: ResourceZoneType = ResourceZoneType.STANDARD,
     val centerBuildingId: String? = null,
     val baseTerritory: Territory,
     val expandedTerritories: List<Territory> = emptyList(),
-    val purchasesCount: Int = 0
+    val storedResources: ResourceAmounts = ResourceAmounts(),
+    val conqueredCount: Int = 0
 ) {
+    val effectiveKingdomId: String get() = effectiveKingdomId(faction, ownerKingdomId)
     fun allTerritories(): List<Territory> = listOf(baseTerritory) + expandedTerritories
     fun containsPoint(x: Float, y: Float): Boolean =
         baseTerritory.contains(x, y) || expandedTerritories.any { it.contains(x, y) }
+}
+
+const val PLAYER_KINGDOM_ID = "player"
+const val MAIN_ENEMY_KINGDOM_ID = "kingdom_crimson"
+
+fun effectiveKingdomId(faction: Faction, ownerKingdomId: String): String =
+    when {
+        ownerKingdomId.isNotEmpty() -> ownerKingdomId
+        faction == Faction.PLAYER -> PLAYER_KINGDOM_ID
+        else -> MAIN_ENEMY_KINGDOM_ID
+    }
+
+fun areHostile(aFaction: Faction, aKingdomId: String, bFaction: Faction, bKingdomId: String): Boolean {
+    if (aFaction != bFaction) return true
+    if (aFaction == Faction.ENEMY) {
+        return effectiveKingdomId(aFaction, aKingdomId) != effectiveKingdomId(bFaction, bKingdomId)
+    }
+    return false
 }
 
 @JsonClass(generateAdapter = true)
@@ -434,9 +478,7 @@ data class KingdomState(
     val age: HistoricalAge = HistoricalAge.ANCIENT,
     val resources: ResourceAmounts,
     val territory: Territory,
-    val purchasedTerritories: List<Territory> = emptyList(),
     val settlements: List<Settlement> = emptyList(),
-    val purchasesCount: Int = 0,
     val peaceWarState: PeaceWarState = PeaceWarState.PEACE,
     val warDeclaredBySelf: Boolean = false,
     val warStartedAt: Float = -999f,
@@ -447,11 +489,11 @@ data class KingdomState(
     val defeated: Boolean = false
 ) {
     fun researchLevel(type: ResearchType): Int = researchLevels[type] ?: 0
-    fun mainTerritories(): List<Territory> = listOf(territory) + purchasedTerritories
+    fun mainTerritories(): List<Territory> = listOf(territory)
     fun allTerritories(): List<Territory> =
-        listOf(territory) + purchasedTerritories + settlements.flatMap { it.allTerritories() }
+        listOf(territory) + settlements.flatMap { it.allTerritories() }
     fun containsMainKingdomPoint(x: Float, y: Float): Boolean =
-        territory.contains(x, y) || purchasedTerritories.any { it.contains(x, y) }
+        territory.contains(x, y)
     fun containsPoint(x: Float, y: Float): Boolean =
         containsMainKingdomPoint(x, y) || settlements.any { it.containsPoint(x, y) }
 }
@@ -468,7 +510,8 @@ data class Projectile(
     val speed: Float = 3.2f,
     val targetId: String? = null,
     val damage: Float = 0f,
-    val isTowerShot: Boolean = false
+    val isTowerShot: Boolean = false,
+    val ownerKingdomId: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -519,10 +562,11 @@ data class GameState(
     val worldHeight: Int,
     val playerKingdom: KingdomState,
     val enemyKingdom: KingdomState,
+    val enemyKingdomProfiles: List<EnemyKingdomProfile> = emptyList(),
     val buildings: List<Building> = emptyList(),
     val units: List<UnitEntity> = emptyList(),
     val resourceNodes: List<ResourceNode> = emptyList(),
-    val landParcels: List<LandParcel> = emptyList(),
+    val expansionZones: List<ExpansionZone> = emptyList(),
     val playerRoc: RocState,
     val enemyRoc: RocState,
     val projectiles: List<Projectile> = emptyList(),
@@ -540,6 +584,13 @@ data class GameState(
 
     fun roc(faction: Faction): RocState =
         if (faction == Faction.PLAYER) playerRoc else enemyRoc
+
+    fun enemyProfile(kingdomId: String): EnemyKingdomProfile? {
+        val eff = kingdomId.ifEmpty { MAIN_ENEMY_KINGDOM_ID }
+        return enemyKingdomProfiles.find { it.id == eff }
+    }
+
+    fun allSettlements(): List<Settlement> = playerKingdom.settlements + enemyKingdom.settlements
 }
 
 enum class MatchOutcome {
@@ -556,8 +607,6 @@ enum class CommandMode {
     ORDER_ATTACK_MOVE,
     ORDER_GROUP_ATTACK,
     ORDER_GUARD_LOCATION,
-    BUY_TERRITORY,
-    BUY_REMOTE_LAND,
     SET_RALLY_POINT,
     PLANT_TREE
 }

@@ -56,6 +56,7 @@ import com.example.ui.components.ResourceSiteInfoCard
 import com.example.ui.components.RocCommandPanel
 import com.example.ui.components.SaveLoadPanel
 import com.example.ui.components.SettingsPanel
+import com.example.ui.components.SettlementsOverviewPanel
 import com.example.ui.components.TopResourceHud
 import com.example.ui.components.WorldCanvas
 import com.example.ui.components.renderers.UnitPortrait
@@ -83,21 +84,11 @@ fun GameScreen(
     val popUsed = worldManager.buildingManager.populationUsed(gameState, Faction.PLAYER)
     val storageCap = worldManager.resourceManager.storageCapacityPerResource(gameState, Faction.PLAYER)
     val idleWorkersCount = worldManager.unitManager.getIdleWorkers(gameState, Faction.PLAYER).size
-    val nextLandPrice = GameConfig.nextTerritoryPriceGold(gameState.playerKingdom.purchasesCount)
     val outsideCount = worldManager.peaceWarManager.countDeployedUnitsOutside(gameState, Faction.PLAYER)
     val peaceCooldownSec = worldManager.peaceWarManager.remainingPeaceCooldownSec(gameState, Faction.PLAYER).toInt()
     val selectedBuilding = gameState.buildings.find { it.id == uiState.selectedBuildingId }
     val selectedResourceNode = uiState.selectedResourceNodeId?.let { id ->
         gameState.resourceNodes.find { it.id == id }
-    }
-    val purchasableSlots = remember(
-        gameState.playerKingdom,
-        gameState.enemyKingdom,
-        uiState.commandMode
-    ) {
-        if (uiState.commandMode == CommandMode.BUY_TERRITORY) {
-            worldManager.territoryManager.purchasableAdjacentSlots(gameState, Faction.PLAYER)
-        } else emptyList()
     }
 
     BackHandler {
@@ -125,7 +116,6 @@ fun GameScreen(
             selectedRoc = uiState.selectedRoc,
             commandMode = uiState.commandMode,
             pendingBuildingType = uiState.pendingBuildingType,
-            purchasableSlots = purchasableSlots,
             onPan = { dx, dy -> viewModel.panCamera(dx, dy) },
             onZoom = { scale -> viewModel.zoomCamera(scale) },
             onTapWorld = { wx, wy -> viewModel.handleWorldTap(wx, wy) },
@@ -336,11 +326,9 @@ fun GameScreen(
 
             // BOTTOM-CENTER / BOTTOM-START: Quick one-handed RTS Command Bar (never overlaps Minimap)
             BottomCommandBar(
-                nextLandPriceGold = nextLandPrice,
                 onOpenBuild = { viewModel.setPanel(ActivePanel.BUILD) },
                 onPlantTree = { viewModel.setCommandMode(CommandMode.PLANT_TREE) },
-                onBuyTerritory = { viewModel.setCommandMode(CommandMode.BUY_TERRITORY) },
-                onBuyRemoteLand = { viewModel.setCommandMode(CommandMode.BUY_REMOTE_LAND) },
+                onOpenSettlements = { viewModel.setPanel(ActivePanel.SETTLEMENTS) },
                 onOpenResearch = { viewModel.setPanel(ActivePanel.RESEARCH) },
                 onOpenRoc = { viewModel.setPanel(ActivePanel.ROC) },
                 onSelectAllMilitary = { viewModel.selectAllMilitary() },
@@ -371,7 +359,7 @@ fun GameScreen(
                             onOpenRocPanel = { viewModel.setPanel(ActivePanel.ROC) },
                             onSetRallyPoint = { viewModel.startRallyPointPlacement(selectedBuilding.id) },
                             onClearRallyPoint = { viewModel.clearRallyPoint(selectedBuilding.id) },
-                            onExpandSettlement = { stlId -> viewModel.startSettlementExpansion(stlId) },
+                            onInvadeSettlement = { stlId -> viewModel.invadeSettlement(stlId) },
                             onClose = { viewModel.clearSelection() }
                         )
                         selectedResourceNode != null -> ResourceSiteInfoCard(
@@ -606,6 +594,16 @@ fun GameScreen(
                         ActivePanel.SETTINGS -> SettingsPanel(
                             settings = gameState.settings,
                             onChange = { viewModel.updateGraphicsSettings(it) },
+                            onClose = { viewModel.setPanel(ActivePanel.NONE) }
+                        )
+                        ActivePanel.SETTLEMENTS -> SettlementsOverviewPanel(
+                            gameState = gameState,
+                            onFocusSettlement = { x, y ->
+                                viewModel.jumpCameraTo(x, y)
+                                viewModel.setPanel(ActivePanel.NONE)
+                            },
+                            onInvadeSettlement = { stlId -> viewModel.invadeSettlement(stlId) },
+                            onFoundNewSettlement = { viewModel.startFoundSettlement() },
                             onClose = { viewModel.setPanel(ActivePanel.NONE) }
                         )
                         ActivePanel.NONE -> Unit

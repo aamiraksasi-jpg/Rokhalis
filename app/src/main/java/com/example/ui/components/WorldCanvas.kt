@@ -49,8 +49,8 @@ import com.example.ui.components.renderers.drawClassicResourceNode
 import com.example.ui.components.renderers.drawClassicTerrainTile
 import com.example.ui.components.renderers.drawClassicTerritory
 import com.example.ui.components.renderers.drawClassicUnit
+import com.example.ui.components.renderers.drawExpansionZone
 import com.example.ui.components.renderers.drawKingdomDirtRoads
-import com.example.ui.components.renderers.drawPurchasableLandParcel
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.CrimsonEnemy
 import com.example.ui.theme.CrimsonGlow
@@ -76,7 +76,6 @@ fun WorldCanvas(
     selectedRoc: Boolean,
     commandMode: CommandMode,
     pendingBuildingType: BuildingType?,
-    purchasableSlots: List<Territory> = emptyList(),
     onPan: (Float, Float) -> Unit,
     onZoom: (Float) -> Unit,
     onTapWorld: (Float, Float) -> Unit,
@@ -160,58 +159,44 @@ fun WorldCanvas(
         // 1.5. Worn dirt roads linking Town Center to fixed mines and settlements
         drawKingdomDirtRoads(gameState, ::toScreen, tilePx)
 
-        // 2. Neutral purchasable resource-rich land parcels (always clearly shown when BUY_REMOTE_LAND is active)
-        val highlightRemote = commandMode == CommandMode.BUY_REMOTE_LAND
-        gameState.landParcels.forEach { parcel ->
-            if (parcel.ownerFaction != null) return@forEach
-            val explored = chunkManager.getFog(parcel.centerX.toInt(), parcel.centerY.toInt()) != FogState.UNEXPLORED
-            if (!explored && !highlightRemote) return@forEach
-            drawPurchasableLandParcel(parcel, ::toScreen, tilePx, highlightRemote, textMeasurer)
+        // 2. Neutral open expansion zones (establish new settlements freely — no land purchasing)
+        val highlightExpand = commandMode == CommandMode.PLACE_BUILDING && pendingBuildingType == BuildingType.SETTLEMENT_CENTER
+        gameState.expansionZones.forEach { zone ->
+            val occupied = gameState.allSettlements().any { it.containsPoint(zone.centerX, zone.centerY) }
+            if (occupied) return@forEach
+            val explored = chunkManager.getFog(zone.centerX.toInt(), zone.centerY.toInt()) != FogState.UNEXPLORED
+            if (!explored && !highlightExpand) return@forEach
+            drawExpansionZone(zone, ::toScreen, tilePx, highlightExpand, textMeasurer)
         }
 
-        // 2.5. Main kingdom & settlement borders
+        // 2.5. Main kingdom & square-bordered settlement territories colored per kingdom
         gameState.playerKingdom.let { k ->
             drawClassicTerritory(k.territory, k.peaceWarState, Faction.PLAYER, ::toScreen, tilePx, time, isSettlement = false)
-            k.purchasedTerritories.forEach { t ->
-                drawClassicTerritory(t, k.peaceWarState, Faction.PLAYER, ::toScreen, tilePx, time, isSettlement = false)
-            }
             k.settlements.forEach { s ->
                 s.allTerritories().forEach { t ->
-                    drawClassicTerritory(t, k.peaceWarState, Faction.PLAYER, ::toScreen, tilePx, time, isSettlement = true)
+                    drawClassicTerritory(
+                        t, k.peaceWarState, Faction.PLAYER, ::toScreen, tilePx, time,
+                        isSettlement = true,
+                        customColor = LapisPlayer,
+                        customGlow = LapisGlow
+                    )
                 }
             }
         }
         gameState.enemyKingdom.let { k ->
             drawClassicTerritory(k.territory, k.peaceWarState, Faction.ENEMY, ::toScreen, tilePx, time, isSettlement = false)
-            k.purchasedTerritories.forEach { t ->
-                drawClassicTerritory(t, k.peaceWarState, Faction.ENEMY, ::toScreen, tilePx, time, isSettlement = false)
-            }
             k.settlements.forEach { s ->
+                val profile = gameState.enemyProfile(s.ownerKingdomId)
+                val kCol = profile?.let { Color(it.colorHex) } ?: CrimsonEnemy
+                val kGlow = profile?.let { Color(it.glowColorHex) } ?: CrimsonGlow
                 s.allTerritories().forEach { t ->
-                    drawClassicTerritory(t, k.peaceWarState, Faction.ENEMY, ::toScreen, tilePx, time, isSettlement = true)
+                    drawClassicTerritory(
+                        t, k.peaceWarState, Faction.ENEMY, ::toScreen, tilePx, time,
+                        isSettlement = true,
+                        customColor = kCol,
+                        customGlow = kGlow
+                    )
                 }
-            }
-        }
-
-        // Highlight valid adjacent purchasable slots during BUY_TERRITORY mode
-        if (commandMode == CommandMode.BUY_TERRITORY) {
-            val price = GameConfig.nextTerritoryPriceGold(gameState.playerKingdom.purchasesCount)
-            purchasableSlots.forEach { slot ->
-                val c = toScreen(slot.centerX, slot.centerY)
-                val r = slot.radius * tilePx
-                drawCircle(BrightGold.copy(alpha = 0.16f), radius = r, center = c)
-                drawCircle(
-                    BrightGold.copy(alpha = 0.85f),
-                    radius = r,
-                    center = c,
-                    style = Stroke(width = 3.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f)))
-                )
-                drawText(
-                    textMeasurer = textMeasurer,
-                    text = "$price ذهب",
-                    topLeft = Offset(c.x - 28f, c.y - 10f),
-                    style = TextStyle(color = BrightGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                )
             }
         }
 
@@ -223,19 +208,26 @@ fun WorldCanvas(
             drawClassicResourceNode(node, pos, tilePx, node.id == selectedResourceNodeId, time, textMeasurer)
         }
 
-        // 4. Empire Earth–style Buildings with level-by-level architectural evolution
+        // 4. Empire Earth–style Buildings with level-by-level architectural evolution & kingdom colors
         for (b in gameState.buildings) {
             val isVisibleOrPlayer = b.faction == Faction.PLAYER ||
                 chunkManager.getFog(b.centerX.toInt(), b.centerY.toInt()) != FogState.UNEXPLORED
             if (!isVisibleOrPlayer) continue
             val topLeft = toScreen(b.tileX.toFloat(), b.tileY.toFloat())
-            drawClassicBuilding(b, topLeft, tilePx, b.id == selectedBuildingId, time, textMeasurer)
+            val profile = if (b.faction == Faction.ENEMY) gameState.enemyProfile(b.ownerKingdomId) else null
+            val bColor = profile?.let { Color(it.colorHex) }
+            val bGlow = profile?.let { Color(it.glowColorHex) }
+            drawClassicBuilding(b, topLeft, tilePx, b.id == selectedBuildingId, time, textMeasurer, bColor, bGlow)
 
-            // Clear on-map protection state badges above Town Centers and Settlement Centers
+            // Clear on-map protection & kingdom ownership badges above Town Centers and Settlement Centers
             if (b.isComplete && (b.type == com.example.game.model.BuildingType.TOWN_CENTER || b.type == com.example.game.model.BuildingType.SETTLEMENT_CENTER)) {
                 val k = gameState.kingdom(b.faction)
                 val (badgeText, badgeColor) = if (b.type == com.example.game.model.BuildingType.SETTLEMENT_CENTER) {
-                    "مستوطنة مكشوفة" to com.example.ui.theme.AmberReturning
+                    if (b.faction == Faction.ENEMY && profile != null) {
+                        "${profile.nameAr} • مكشوفة" to Color(profile.glowColorHex)
+                    } else {
+                        "مستوطنة مكشوفة" to com.example.ui.theme.AmberReturning
+                    }
                 } else {
                     when {
                         k.defeated -> "مهزومة" to com.example.ui.theme.CrimsonEnemy
@@ -244,7 +236,7 @@ fun WorldCanvas(
                         else -> "عودة للحماية" to com.example.ui.theme.AmberReturning
                     }
                 }
-                val bw = if (b.type == com.example.game.model.BuildingType.SETTLEMENT_CENTER) 96f else 84f
+                val bw = if (b.type == com.example.game.model.BuildingType.SETTLEMENT_CENTER && b.faction == Faction.ENEMY) 128f else if (b.type == com.example.game.model.BuildingType.SETTLEMENT_CENTER) 96f else 84f
                 val bx = topLeft.x + (b.sizeTiles * tilePx - bw) * 0.5f
                 val by = topLeft.y - 24f
                 drawRoundRect(
@@ -273,7 +265,8 @@ fun WorldCanvas(
         for (b in gameState.buildings) {
             val rally = b.rallyPoint ?: continue
             if (b.faction == Faction.ENEMY && chunkManager.getFog(rally.x.toInt(), rally.y.toInt()) != FogState.VISIBLE) continue
-            drawRallyFlag(b, rally, ::toScreen, tilePx, b.id == selectedBuildingId, time)
+            val profile = if (b.faction == Faction.ENEMY) gameState.enemyProfile(b.ownerKingdomId) else null
+            drawRallyFlag(b, rally, ::toScreen, tilePx, b.id == selectedBuildingId, time, profile?.let { Color(it.colorHex) }, profile?.let { Color(it.glowColorHex) })
         }
 
         // 5. Historical animated Units (Workers with tools/loads, Infantry, Archers, Demolition)
@@ -281,7 +274,8 @@ fun WorldCanvas(
             if (u.activity == UnitActivity.LOADED_IN_ROC) continue
             if (u.x < minTx - 2 || u.x > maxTx + 2 || u.y < minTy - 2 || u.y > maxTy + 2) continue
             if (u.faction == Faction.ENEMY && chunkManager.getFog(u.x.toInt(), u.y.toInt()) != FogState.VISIBLE) continue
-            drawClassicUnit(u, toScreen(u.x, u.y), tilePx, u.id in selectedUnitIds, time)
+            val profile = if (u.faction == Faction.ENEMY) gameState.enemyProfile(u.ownerKingdomId) else null
+            drawClassicUnit(u, toScreen(u.x, u.y), tilePx, u.id in selectedUnitIds, time, profile?.let { Color(it.colorHex) }, profile?.let { Color(it.glowColorHex) })
         }
 
         // 6. Projectiles
@@ -290,7 +284,8 @@ fun WorldCanvas(
             val py = p.fromY + (p.toY - p.fromY) * p.progress
             val arcLift = sin(p.progress * Math.PI.toFloat()) * tilePx * (if (p.isTowerShot) 0.55f else 0.35f)
             val s = toScreen(px, py)
-            val color = if (p.isTowerShot) BrightGold else if (p.faction == Faction.PLAYER) Color(0xFFB3E5FC) else Color(0xFFFFB4AB)
+            val projProfile = if (p.faction == Faction.ENEMY) gameState.enemyProfile(p.ownerKingdomId) else null
+            val color = if (p.isTowerShot) BrightGold else if (p.faction == Faction.PLAYER) Color(0xFFB3E5FC) else projProfile?.let { Color(it.glowColorHex) } ?: Color(0xFFFFB4AB)
             drawCircle(color = color, radius = (if (p.isTowerShot) 4.5f else 3f) * camera.zoom, center = Offset(s.x, s.y - arcLift))
         }
 
@@ -389,12 +384,14 @@ private fun DrawScope.drawRallyFlag(
     toScreen: (Float, Float) -> Offset,
     tilePx: Float,
     selected: Boolean,
-    time: Float
+    time: Float,
+    customColor: Color? = null,
+    customGlow: Color? = null
 ) {
     val bPos = toScreen(building.centerX, building.centerY)
     val flagPos = toScreen(rally.x, rally.y)
-    val kingdomColor = if (building.faction == Faction.PLAYER) LapisPlayer else CrimsonEnemy
-    val kingdomGlow = if (building.faction == Faction.PLAYER) LapisGlow else CrimsonGlow
+    val kingdomColor = customColor ?: if (building.faction == Faction.PLAYER) LapisPlayer else CrimsonEnemy
+    val kingdomGlow = customGlow ?: if (building.faction == Faction.PLAYER) LapisGlow else CrimsonGlow
     val ringColor = when (rally.targetType) {
         RallyPointTargetType.FOREST -> Color(0xFF4CAF50)
         RallyPointTargetType.RESOURCE -> BrightGold

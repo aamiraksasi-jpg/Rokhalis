@@ -41,6 +41,7 @@ enum class ActivePanel {
     BUILD,
     RESEARCH,
     ROC,
+    SETTLEMENTS,
     PAUSE,
     SAVE_LOAD,
     SETTINGS
@@ -304,18 +305,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     CommandMode.ORDER_ATTACK_MOVE -> "انقر على موقع للتحرك والاشتباك في الطريق"
                     CommandMode.ORDER_GROUP_ATTACK -> "انقر على عدو أو مبنى معادٍ لهجوم جماعي مركّز"
                     CommandMode.ORDER_GUARD_LOCATION -> "انقر على موقع على الخريطة لحراسته والدفاع عنه"
-                    CommandMode.BUY_TERRITORY -> {
-                        val activeSettlementId = _uiState.value.selectedSettlementId
-                        val settlement = _uiState.value.gameState?.playerKingdom?.settlements?.find { it.id == activeSettlementId }
-                        if (settlement != null) {
-                            val price = GameConfig.nextTerritoryPriceGold(settlement.purchasesCount)
-                            "انقر على أرض ملاصقة لحدود ${settlement.nameAr} لتوسيعها ($price ذهب)"
-                        } else {
-                            val price = GameConfig.nextTerritoryPriceGold(_uiState.value.gameState?.playerKingdom?.purchasesCount ?: 0)
-                            "انقر على إحدى القطع الذهبية المجاورة لشرائها ($price ذهب)"
-                        }
-                    }
-                    CommandMode.BUY_REMOTE_LAND -> "انقر على أرض موارد محايدة على الخريطة لشرائها وتأسيس مستوطنة خارجية"
                     CommandMode.SET_RALLY_POINT -> "انقر على الخريطة لتعيين نقطة التجمع"
                     CommandMode.PLANT_TREE -> "انقر داخل حدود مملكتك لغرس الأشجار (${GameConfig.TREE_PLANT_COST.food} غذاء • ${GameConfig.TREE_PLANT_COST.gold} ذهب)"
                     CommandMode.PLACE_BUILDING -> it.toastAr
@@ -512,62 +501,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
 
-            CommandMode.BUY_TERRITORY -> {
-                val activeSettlementId = st.selectedSettlementId
-                val settlement = gs.playerKingdom.settlements.find { it.id == activeSettlementId }
-                if (settlement != null) {
-                    val next = worldManager.expandPlayerSettlement(gs, settlement.id, worldX, worldY)
-                    val expanded = (next.playerKingdom.settlements.find { it.id == settlement.id }?.purchasesCount ?: 0) > settlement.purchasesCount
-                    _uiState.update {
-                        it.copy(
-                            gameState = next,
-                            commandMode = if (expanded) CommandMode.NORMAL else CommandMode.BUY_TERRITORY,
-                            toastAr = next.statusMessageAr
-                        )
-                    }
-                    return
-                }
-                val slots = worldManager.territoryManager.purchasableAdjacentSlots(gs, Faction.PLAYER)
-                val chosen = slots.minByOrNull { hypot(it.centerX - worldX, it.centerY - worldY) }
-                if (chosen != null && hypot(chosen.centerX - worldX, chosen.centerY - worldY) <= chosen.radius + 1.5f) {
-                    val next = worldManager.purchasePlayerTerritory(gs, chosen.centerX, chosen.centerY)
-                    val bought = next.playerKingdom.purchasesCount > gs.playerKingdom.purchasesCount
-                    _uiState.update {
-                        it.copy(
-                            gameState = next,
-                            commandMode = if (bought) CommandMode.NORMAL else CommandMode.BUY_TERRITORY,
-                            toastAr = next.statusMessageAr
-                        )
-                    }
-                } else {
-                    val next = worldManager.purchasePlayerTerritory(gs, worldX, worldY)
-                    _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
-                }
-                return
-            }
-
-            CommandMode.BUY_REMOTE_LAND -> {
-                val parcel = gs.landParcels.find { it.contains(worldX, worldY) }
-                if (parcel != null) {
-                    val next = worldManager.purchaseRemoteParcel(gs, parcel.id)
-                    val bought = next.playerKingdom.settlements.size > gs.playerKingdom.settlements.size
-                    if (bought) soundManager.play(RtsSound.SETTLEMENT_FOUNDED)
-                    val newStl = if (bought) next.playerKingdom.settlements.lastOrNull() else null
-                    _uiState.update {
-                        it.copy(
-                            gameState = next,
-                            commandMode = if (bought) CommandMode.NORMAL else CommandMode.BUY_REMOTE_LAND,
-                            selectedSettlementId = newStl?.id ?: it.selectedSettlementId,
-                            camera = if (newStl != null) it.camera.copy(centerX = parcel.centerX, centerY = parcel.centerY) else it.camera,
-                            toastAr = next.statusMessageAr
-                        )
-                    }
-                } else {
-                    showToast("انقر مباشرة داخل حدود قطعة أرض محايدة لشرائها كمستوطنة خارجية")
-                }
-                return
-            }
-
             CommandMode.SET_RALLY_POINT -> {
                 val bldId = st.selectedBuildingId
                 if (bldId != null) {
@@ -689,15 +622,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // 4. Select player building if tapped
+        // 4. Select player building OR enemy settlement center for inspection & invasion
         val clickedBld = gs.buildings.find {
-            it.faction == Faction.PLAYER &&
+            (it.faction == Faction.PLAYER || it.type == BuildingType.SETTLEMENT_CENTER) &&
                 worldX in (it.tileX.toFloat())..(it.tileX + it.sizeTiles.toFloat()) &&
                 worldY in (it.tileY.toFloat())..(it.tileY + it.sizeTiles.toFloat())
         }
         if (clickedBld != null) {
             val owningSettlement = if (clickedBld.type == BuildingType.SETTLEMENT_CENTER) {
-                gs.playerKingdom.settlements.find { it.centerBuildingId == clickedBld.id || it.containsPoint(clickedBld.centerX, clickedBld.centerY) }
+                gs.allSettlements().find { it.centerBuildingId == clickedBld.id || it.containsPoint(clickedBld.centerX, clickedBld.centerY) }
             } else null
             _uiState.update {
                 it.copy(
@@ -1122,25 +1055,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startSettlementExpansion(settlementId: String) {
-        val gs = _uiState.value.gameState ?: return
-        val s = gs.playerKingdom.settlements.find { it.id == settlementId } ?: return
-        val price = GameConfig.nextTerritoryPriceGold(s.purchasesCount)
-        _uiState.update {
-            it.copy(
-                selectedSettlementId = settlementId,
-                commandMode = CommandMode.BUY_TERRITORY,
-                activePanel = ActivePanel.NONE,
-                isPaused = false,
-                camera = it.camera.copy(centerX = s.baseTerritory.centerX, centerY = s.baseTerritory.centerY),
-                toastAr = "انقر على أرض ملاصقة لحدود ${s.nameAr} لتوسيعها ($price ذهب)"
-            )
-        }
-    }
-
     fun focusSettlement(settlementId: String) {
         val gs = _uiState.value.gameState ?: return
-        val s = gs.playerKingdom.settlements.find { it.id == settlementId } ?: return
+        val s = gs.allSettlements().find { it.id == settlementId } ?: return
         _uiState.update {
             it.copy(
                 selectedSettlementId = settlementId,
@@ -1148,28 +1065,73 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 selectedResourceNodeId = null,
                 selectedUnitIds = emptySet(),
                 selectedRoc = false,
+                activePanel = ActivePanel.NONE,
                 camera = it.camera.copy(centerX = s.baseTerritory.centerX, centerY = s.baseTerritory.centerY)
             )
         }
     }
 
-    fun purchaseRemoteParcel(parcelId: String) {
-        val gs = _uiState.value.gameState ?: return
-        val next = worldManager.purchaseRemoteParcel(gs, parcelId)
-        val newStl = next.playerKingdom.settlements.lastOrNull()
+    fun startFoundSettlement() {
         _uiState.update {
             it.copy(
-                gameState = next,
-                selectedSettlementId = newStl?.id ?: it.selectedSettlementId,
-                toastAr = next.statusMessageAr
+                commandMode = CommandMode.PLACE_BUILDING,
+                pendingBuildingType = BuildingType.SETTLEMENT_CENTER,
+                activePanel = ActivePanel.NONE,
+                isPaused = false,
+                toastAr = "انقر على أرض محايدة خالية لتأسيس مستوطنة جديدة ذات حدود مربعة"
             )
         }
     }
 
-    fun expandSettlement(settlementId: String, centerX: Float, centerY: Float) {
-        val gs = _uiState.value.gameState ?: return
-        val next = worldManager.expandPlayerSettlement(gs, settlementId, centerX, centerY)
-        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    fun invadeSettlement(settlementId: String) {
+        val st = _uiState.value
+        val gs = st.gameState ?: return
+        val settlement = gs.enemyKingdom.settlements.find { it.id == settlementId } ?: return
+        val selectedMilitary = gs.units.filter {
+            it.id in st.selectedUnitIds &&
+                it.faction == Faction.PLAYER &&
+                it.type.isMilitary &&
+                it.activity != UnitActivity.LOADED_IN_ROC
+        }.map { it.id }.toSet()
+        val unitIds = selectedMilitary.ifEmpty {
+            gs.units.filter {
+                it.faction == Faction.PLAYER &&
+                    it.type.isMilitary &&
+                    it.activity != UnitActivity.LOADED_IN_ROC
+            }.map { it.id }.toSet()
+        }
+        if (unitIds.isEmpty()) {
+            showToast("درّب جنودًا بريين أولاً لغزو المستوطنة — الصقر للاستكشاف فقط!")
+            return
+        }
+        val tx = settlement.baseTerritory.centerX
+        val ty = settlement.baseTerritory.centerY
+        val targetId = settlement.centerBuildingId
+        if (shouldWarnBeforeExternalDeploy(gs, unitIds, tx, ty)) {
+            val action = if (targetId != null) {
+                PendingDeploymentAction.AttackEntity(unitIds, targetId, tx, ty)
+            } else {
+                PendingDeploymentAction.AttackMove(unitIds, tx, ty)
+            }
+            _uiState.update {
+                it.copy(
+                    selectedUnitIds = unitIds,
+                    pendingWarWarning = action,
+                    activePanel = ActivePanel.NONE
+                )
+            }
+            return
+        }
+        val next = worldManager.orderInvadeSettlement(gs, unitIds, settlementId)
+        _uiState.update {
+            it.copy(
+                gameState = next,
+                selectedUnitIds = unitIds,
+                activePanel = ActivePanel.NONE,
+                camera = it.camera.copy(centerX = tx, centerY = ty),
+                toastAr = next.statusMessageAr
+            )
+        }
     }
 
     fun dismissToast() {

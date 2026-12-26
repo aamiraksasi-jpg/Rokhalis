@@ -16,6 +16,9 @@ import com.example.game.model.UnitEntity
 import com.example.game.model.UnitStance
 import com.example.game.model.UnitType
 import com.example.game.model.VisualEffect
+import com.example.game.model.areHostile
+import com.example.game.model.effectiveKingdomId
+import com.example.game.model.PLAYER_KINGDOM_ID
 import kotlin.math.hypot
 
 class CombatManager(
@@ -50,7 +53,6 @@ class CombatManager(
 
             val cooldown = (u.attackCooldown - dt).coerceAtLeast(0f)
             val def = GameConfig.UNIT_DEFS[u.type] ?: continue
-            val enemyFaction = if (u.faction == Faction.PLAYER) Faction.ENEMY else Faction.PLAYER
             val attackBonus = 1f + state.kingdom(u.faction).researchLevel(ResearchType.UNIT_ATTACK) * 0.2f
             val isHold = u.stance == UnitStance.HOLD_POSITION || u.activity == UnitActivity.HOLDING
             val isGuard = u.stance == UnitStance.GUARD || u.activity == UnitActivity.GUARDING
@@ -61,13 +63,19 @@ class CombatManager(
                 continue
             }
 
-            // Explicit target check
+            // Explicit target check (supports enemy-vs-enemy multi-kingdom warfare!)
             var targetUnitIdx = u.targetEntityId?.let { tid ->
-                units.indexOfFirst { it.id == tid && it.faction == enemyFaction && it.hp > 0f && !peaceWarManager.isUnitProtected(state, it) }
+                units.indexOfFirst {
+                    it.id == tid && areHostile(u.faction, u.ownerKingdomId, it.faction, it.ownerKingdomId) &&
+                        it.hp > 0f && !peaceWarManager.isUnitProtected(state, it)
+                }
             } ?: -1
             var targetBldIdx = if (targetUnitIdx < 0) {
                 u.targetEntityId?.let { tid ->
-                    buildings.indexOfFirst { it.id == tid && it.faction == enemyFaction && it.hp > 0f && !peaceWarManager.isBuildingProtected(state, it) }
+                    buildings.indexOfFirst {
+                        it.id == tid && areHostile(u.faction, u.ownerKingdomId, it.faction, it.ownerKingdomId) &&
+                            it.hp > 0f && !peaceWarManager.isBuildingProtected(state, it)
+                    }
                 } ?: -1
             } else -1
 
@@ -90,7 +98,7 @@ class CombatManager(
                 }
             }
 
-            // Auto-acquire enemy targets respecting stance and attack priority
+            // Auto-acquire hostile targets respecting stance and attack priority
             if (targetUnitIdx < 0 && targetBldIdx < 0) {
                 val searchRadius = when {
                     isHold -> def.attackRange
@@ -103,37 +111,37 @@ class CombatManager(
 
                 when {
                     u.attackPriority == AttackPriority.TOWERS -> {
-                        targetBldIdx = findPriorityBuilding(state, buildings, enemyFaction, originX, originY, searchRadius) {
+                        targetBldIdx = findPriorityBuilding(state, buildings, u.faction, u.ownerKingdomId, originX, originY, searchRadius) {
                             it.type == BuildingType.TOWER
                         }
                         if (targetBldIdx < 0) {
-                            targetUnitIdx = findNearestVulnerableUnit(state, units, enemyFaction, originX, originY, searchRadius)
+                            targetUnitIdx = findNearestVulnerableUnit(state, units, u.faction, u.ownerKingdomId, originX, originY, searchRadius)
                         }
                         if (targetBldIdx < 0 && targetUnitIdx < 0) {
-                            targetBldIdx = findNearestVulnerableBuilding(state, buildings, enemyFaction, originX, originY, searchRadius)
+                            targetBldIdx = findNearestVulnerableBuilding(state, buildings, u.faction, u.ownerKingdomId, originX, originY, searchRadius)
                         }
                     }
                     u.attackPriority == AttackPriority.ECONOMIC -> {
-                        targetBldIdx = findPriorityBuilding(state, buildings, enemyFaction, originX, originY, searchRadius) {
+                        targetBldIdx = findPriorityBuilding(state, buildings, u.faction, u.ownerKingdomId, originX, originY, searchRadius) {
                             it.type == BuildingType.FARM || it.type == BuildingType.STORAGE || it.type == BuildingType.HOUSE
                         }
                         if (targetBldIdx < 0) {
-                            targetUnitIdx = findNearestVulnerableUnit(state, units, enemyFaction, originX, originY, searchRadius)
+                            targetUnitIdx = findNearestVulnerableUnit(state, units, u.faction, u.ownerKingdomId, originX, originY, searchRadius)
                         }
                         if (targetBldIdx < 0 && targetUnitIdx < 0) {
-                            targetBldIdx = findNearestVulnerableBuilding(state, buildings, enemyFaction, originX, originY, searchRadius)
+                            targetBldIdx = findNearestVulnerableBuilding(state, buildings, u.faction, u.ownerKingdomId, originX, originY, searchRadius)
                         }
                     }
                     u.type == UnitType.DEMOLITION -> {
-                        targetBldIdx = findNearestVulnerableBuilding(state, buildings, enemyFaction, originX, originY, searchRadius)
+                        targetBldIdx = findNearestVulnerableBuilding(state, buildings, u.faction, u.ownerKingdomId, originX, originY, searchRadius)
                         if (targetBldIdx < 0) {
-                            targetUnitIdx = findNearestVulnerableUnit(state, units, enemyFaction, originX, originY, searchRadius * 0.8f)
+                            targetUnitIdx = findNearestVulnerableUnit(state, units, u.faction, u.ownerKingdomId, originX, originY, searchRadius * 0.8f)
                         }
                     }
                     else -> {
-                        targetUnitIdx = findNearestVulnerableUnit(state, units, enemyFaction, originX, originY, searchRadius)
+                        targetUnitIdx = findNearestVulnerableUnit(state, units, u.faction, u.ownerKingdomId, originX, originY, searchRadius)
                         if (targetUnitIdx < 0) {
-                            targetBldIdx = findNearestVulnerableBuilding(state, buildings, enemyFaction, originX, originY, searchRadius)
+                            targetBldIdx = findNearestVulnerableBuilding(state, buildings, u.faction, u.ownerKingdomId, originX, originY, searchRadius)
                         }
                     }
                 }
@@ -147,7 +155,7 @@ class CombatManager(
                         val dmg = def.attackDamage * attackBonus
                         if (def.attackRange > 2.2f) {
                             projectiles.add(
-                                Projectile("p_${seq++}", u.faction, u.x, u.y, target.x, target.y, speed = 2.8f, targetId = target.id, damage = dmg)
+                                Projectile("p_${seq++}", u.faction, u.x, u.y, target.x, target.y, speed = 2.8f, targetId = target.id, damage = dmg, ownerKingdomId = u.effectiveKingdomId)
                             )
                         } else {
                             val armor = (GameConfig.UNIT_DEFS[target.type]?.armor ?: 0f) +
@@ -186,7 +194,7 @@ class CombatManager(
                         val dmg = def.attackDamage * attackBonus * def.buildingBonusMultiplier
                         if (def.attackRange > 2.2f) {
                             projectiles.add(
-                                Projectile("p_${seq++}", u.faction, u.x, u.y, target.centerX, target.centerY, speed = 2.6f, targetId = target.id, damage = dmg)
+                                Projectile("p_${seq++}", u.faction, u.x, u.y, target.centerX, target.centerY, speed = 2.6f, targetId = target.id, damage = dmg, ownerKingdomId = u.effectiveKingdomId)
                             )
                         } else {
                             buildings[targetBldIdx] = target.copy(hp = target.hp - dmg, lastCombatTime = state.elapsedTime)
@@ -254,13 +262,24 @@ class CombatManager(
             if (b.type != BuildingType.TOWER || !b.isComplete || b.hp <= 0f) continue
             if (b.attackCooldown > 0f) continue
             val def = GameConfig.BUILDING_DEFS[BuildingType.TOWER] ?: continue
-            val enemyFaction = if (b.faction == Faction.PLAYER) Faction.ENEMY else Faction.PLAYER
-            val tIdx = findNearestVulnerableUnit(state, units, enemyFaction, b.centerX, b.centerY, def.attackRange)
+            val tIdx = findNearestVulnerableUnit(state, units, b.faction, b.ownerKingdomId, b.centerX, b.centerY, def.attackRange)
             if (tIdx >= 0) {
                 val target = units[tIdx]
                 val dmg = def.attackDamage * (1f + (b.level - 1) * 0.3f)
                 projectiles.add(
-                    Projectile("p_${seq++}", b.faction, b.centerX, b.centerY - 0.5f, target.x, target.y, speed = 3.6f, targetId = target.id, damage = dmg, isTowerShot = true)
+                    Projectile(
+                        "p_${seq++}",
+                        b.faction,
+                        b.centerX,
+                        b.centerY - 0.5f,
+                        target.x,
+                        target.y,
+                        speed = 3.6f,
+                        targetId = target.id,
+                        damage = dmg,
+                        isTowerShot = true,
+                        ownerKingdomId = b.effectiveKingdomId
+                    )
                 )
                 buildings[i] = b.copy(attackCooldown = def.attackCooldown)
                 markCombat(b.faction)
@@ -309,7 +328,7 @@ class CombatManager(
         var enemyDefeated = state.enemyKingdom.defeated
         var playerSettlements = state.playerKingdom.settlements
         var enemySettlements = state.enemyKingdom.settlements
-        var updatedParcels = state.landParcels
+        var updatedProfiles = state.enemyKingdomProfiles
         var statusMsg = state.statusMessageAr
 
         destroyedBuildings.forEach { db ->
@@ -328,100 +347,132 @@ class CombatManager(
                 statusMsg = "دُمّر منزل! انخفض الحد السكاني دون فقدان وحداتك الحالية"
             }
             if (db.type == BuildingType.SETTLEMENT_CENTER) {
-                val enemyFaction = if (db.faction == Faction.PLAYER) Faction.ENEMY else Faction.PLAYER
                 val srcSettlements = if (db.faction == Faction.PLAYER) playerSettlements else enemySettlements
                 val lostSettlement = srcSettlements.find { it.centerBuildingId == db.id || it.containsPoint(db.centerX, db.centerY) }
-                val hasConquerorUnits = lostSettlement != null && aliveUnits.any { u ->
-                    u.faction == enemyFaction &&
-                        u.type.isMilitary &&
-                        u.activity != UnitActivity.LOADED_IN_ROC &&
-                        hypot(u.x - lostSettlement.baseTerritory.centerX, u.y - lostSettlement.baseTerritory.centerY) <=
-                        lostSettlement.baseTerritory.radius + 6f
-                }
+                val defenderKingdomId = lostSettlement?.effectiveKingdomId ?: db.effectiveKingdomId
 
-                if (lostSettlement != null && hasConquerorUnits && !state.kingdom(enemyFaction).defeated) {
-                    // TRUE CONQUEST: Transfer settlement, parcel, intact buildings, captured center & loot spoils!
+                // Find hostile GROUND military units inside/adjacent to the settlement (Eagle/Roc CANNOT conquer!)
+                val nearbyConquerors = if (lostSettlement != null) {
+                    aliveUnits.filter { u ->
+                        u.type.isMilitary &&
+                            u.activity != UnitActivity.LOADED_IN_ROC &&
+                            areHostile(u.faction, u.ownerKingdomId, db.faction, defenderKingdomId) &&
+                            hypot(u.x - lostSettlement.baseTerritory.centerX, u.y - lostSettlement.baseTerritory.centerY) <=
+                            lostSettlement.baseTerritory.radius + 5.5f
+                    }
+                } else emptyList()
+
+                val winningGroup = nearbyConquerors
+                    .groupBy { it.faction to it.effectiveKingdomId }
+                    .maxByOrNull { it.value.size }
+                    ?.key
+
+                val conquerorFaction = winningGroup?.first
+                val conquerorKingdomId = winningGroup?.second ?: ""
+
+                if (lostSettlement != null && conquerorFaction != null && !state.kingdom(conquerorFaction).defeated) {
+                    // TRUE CONQUEST: Transfer settlement, ALL surviving buildings/warehouses, & preserved resources!
                     val capturedCenterId = "bld_${seq++}"
                     val capturedCenter = db.copy(
                         id = capturedCenterId,
-                        faction = enemyFaction,
-                        hp = db.maxHp * 0.40f,
+                        faction = conquerorFaction,
+                        ownerKingdomId = conquerorKingdomId,
+                        hp = db.maxHp * 0.45f,
                         buildProgress = 1f,
                         isComplete = true,
                         trainingQueue = emptyList(),
                         rallyPoint = null
                     )
-                    // Transfer intact non-center buildings inside the conquered settlement
+                    // Preserve & transfer ALL surviving buildings inside the conquered settlement
                     for (bIdx in buildings.indices) {
                         val b = buildings[bIdx]
-                        if (b.hp > 0f && b.faction == db.faction && b.type != BuildingType.TOWN_CENTER &&
+                        if (b.hp > 0f && b.type != BuildingType.TOWN_CENTER &&
+                            effectiveKingdomId(b.faction, b.ownerKingdomId) == defenderKingdomId &&
                             lostSettlement.containsPoint(b.centerX, b.centerY)
                         ) {
-                            buildings[bIdx] = b.copy(faction = enemyFaction, trainingQueue = emptyList(), rallyPoint = null)
+                            buildings[bIdx] = b.copy(
+                                faction = conquerorFaction,
+                                ownerKingdomId = conquerorKingdomId,
+                                trainingQueue = emptyList(),
+                                rallyPoint = null
+                            )
                         }
                     }
                     buildings.add(capturedCenter)
 
-                    val conqueredName = lostSettlement.nameAr.replace(Regex("مستوطنة #\\d+"), "مستوطنة مفتوحة")
                     val conqueredSettlement = lostSettlement.copy(
-                        faction = enemyFaction,
-                        nameAr = conqueredName,
-                        centerBuildingId = capturedCenterId
+                        faction = conquerorFaction,
+                        ownerKingdomId = conquerorKingdomId,
+                        centerBuildingId = capturedCenterId,
+                        conqueredCount = lostSettlement.conqueredCount + 1
                     )
-                    updatedParcels = updatedParcels.map { p ->
-                        if (p.settlementId == lostSettlement.id) p.copy(ownerFaction = enemyFaction, settlementId = lostSettlement.id) else p
-                    }
                     val spoils = com.example.game.model.ResourceAmounts(
-                        food = GameConfig.SETTLEMENT_CONQUEST_LOOT_FOOD,
-                        wood = GameConfig.SETTLEMENT_CONQUEST_LOOT_WOOD,
-                        stone = GameConfig.SETTLEMENT_CONQUEST_LOOT_STONE,
-                        gold = GameConfig.SETTLEMENT_CONQUEST_LOOT_GOLD
+                        food = GameConfig.SETTLEMENT_CONQUEST_LOOT_FOOD + lostSettlement.storedResources.food,
+                        wood = GameConfig.SETTLEMENT_CONQUEST_LOOT_WOOD + lostSettlement.storedResources.wood,
+                        stone = GameConfig.SETTLEMENT_CONQUEST_LOOT_STONE + lostSettlement.storedResources.stone,
+                        iron = lostSettlement.storedResources.iron,
+                        gold = GameConfig.SETTLEMENT_CONQUEST_LOOT_GOLD + lostSettlement.storedResources.gold,
+                        copper = lostSettlement.storedResources.copper,
+                        coal = lostSettlement.storedResources.coal
                     )
+
+                    // Remove from previous owner
                     if (db.faction == Faction.PLAYER) {
                         playerSettlements = playerSettlements.filterNot { it.id == lostSettlement.id }
-                        enemySettlements = enemySettlements + conqueredSettlement
-                        enemyRes = com.example.game.model.ResourceAmounts(
-                            food = enemyRes.food + spoils.food,
-                            wood = enemyRes.wood + spoils.wood,
-                            stone = enemyRes.stone + spoils.stone,
-                            iron = enemyRes.iron,
-                            gold = enemyRes.gold + spoils.gold,
-                            copper = enemyRes.copper,
-                            coal = enemyRes.coal
-                        )
-                        statusMsg = "سقطت مستوطنتك! استولى العدو على المنطقة وغنم مواردها!"
                     } else {
                         enemySettlements = enemySettlements.filterNot { it.id == lostSettlement.id }
+                    }
+
+                    // Add to new conqueror & award preserved settlement resources + spoils
+                    if (conquerorFaction == Faction.PLAYER) {
                         playerSettlements = playerSettlements + conqueredSettlement
-                        playerRes = com.example.game.model.ResourceAmounts(
-                            food = playerRes.food + spoils.food,
-                            wood = playerRes.wood + spoils.wood,
-                            stone = playerRes.stone + spoils.stone,
-                            iron = playerRes.iron,
-                            gold = playerRes.gold + spoils.gold,
-                            copper = playerRes.copper,
-                            coal = playerRes.coal
-                        )
-                        statusMsg = "انتصار! استوليت على مستوطنة العدو وغنمت +${spoils.gold} ذهب و+${spoils.wood} خشب!"
+                        playerRes = playerRes.plus(spoils)
+                        val isReclaim = lostSettlement.originalKingdomId == PLAYER_KINGDOM_ID
+                        statusMsg = if (isReclaim) {
+                            "استعدت مستوطنتك (${lostSettlement.nameAr}) مع جميع المباني والموارد!"
+                        } else {
+                            "انتصار! تم فتح ${lostSettlement.nameAr} والحفاظ على المباني والمخازن (+${spoils.gold} ذهب و+${spoils.wood} خشب)"
+                        }
+                    } else {
+                        enemySettlements = enemySettlements + conqueredSettlement
+                        enemyRes = enemyRes.plus(spoils)
+                        val conquerorName = updatedProfiles.find { it.id == conquerorKingdomId }?.nameAr ?: "العدو"
+                        updatedProfiles = updatedProfiles.map { p ->
+                            if (p.id == conquerorKingdomId) p.copy(resources = p.resources.plus(spoils)) else p
+                        }
+                        statusMsg = if (db.faction == Faction.PLAYER) {
+                            "سقطت مستوطنتك (${lostSettlement.nameAr}) بيد $conquerorName!"
+                        } else if (lostSettlement.originalKingdomId == conquerorKingdomId) {
+                            "استعادت $conquerorName مستوطنتها (${lostSettlement.nameAr})!"
+                        } else {
+                            "سيطرت $conquerorName على مستوطنة ${lostSettlement.nameAr}!"
+                        }
+                    }
+
+                    // Trigger counterattack posture on the enemy kingdom that lost the settlement
+                    if (db.faction == Faction.ENEMY) {
+                        updatedProfiles = updatedProfiles.map { p ->
+                            if (p.id == defenderKingdomId) {
+                                p.copy(
+                                    isCounterAttacking = true,
+                                    nextAttackAt = minOf(p.nextAttackAt, state.elapsedTime + 22f),
+                                    lastRaidedAt = state.elapsedTime
+                                )
+                            } else p
+                        }
                     }
                 } else {
-                    // No conqueror units nearby -> release settlement parcel back to neutral
+                    // No surviving ground military conquerors nearby (e.g. Eagle alone cannot conquer!)
                     if (db.faction == Faction.PLAYER) {
                         if (lostSettlement != null) {
-                            updatedParcels = updatedParcels.map { p ->
-                                if (p.settlementId == lostSettlement.id) p.copy(ownerFaction = null, settlementId = null) else p
-                            }
                             playerSettlements = playerSettlements.filterNot { it.id == lostSettlement.id }
                         }
-                        statusMsg = "سقط مركز استيطاني! تم تحرير المنطقة وأصبحت متاحة للاستحواذ"
+                        statusMsg = "سقط مركز استيطاني! أصبحت الأرض محايدة لإعادة التأسيس"
                     } else {
                         if (lostSettlement != null) {
-                            updatedParcels = updatedParcels.map { p ->
-                                if (p.settlementId == lostSettlement.id) p.copy(ownerFaction = null, settlementId = null) else p
-                            }
                             enemySettlements = enemySettlements.filterNot { it.id == lostSettlement.id }
                         }
-                        statusMsg = "دُمّر مركز استيطاني للعدو! أصبحت أرض الموارد متاحة للاستحواذ"
+                        statusMsg = "دُمّر مركز استيطاني للعدو! أصبحت الأرض محايدة (يلزم جيش بري للسيطرة)"
                     }
                 }
             }
@@ -431,10 +482,23 @@ class CombatManager(
                     statusMsg = "سقط المركز الرئيسي لمملكتك! تم تعطيل الحماية"
                 } else {
                     enemyDefeated = true
+                    updatedProfiles = updatedProfiles.map { p ->
+                        if (p.isMainEnemy) p.copy(defeated = true) else p
+                    }
                     statusMsg = "انتصار! تم تدمير المركز الرئيسي للعدو وتعطيل حمايته"
                 }
             }
         }
+
+        // Update defeated status for secondary enemy kingdoms that lost all settlements
+        updatedProfiles = updatedProfiles.map { p ->
+            if (p.isMainEnemy) p
+            else {
+                val hasAnySettlement = enemySettlements.any { it.effectiveKingdomId == p.id }
+                p.copy(defeated = !hasAnySettlement)
+            }
+        }
+
         val aliveBuildings = buildings.filter { it.hp > 0f }
         fun calcCap(faction: Faction): Int {
             val bonus = aliveBuildings
@@ -463,7 +527,7 @@ class CombatManager(
         var next = state.copy(
             units = aliveUnits,
             buildings = aliveBuildings,
-            landParcels = updatedParcels,
+            enemyKingdomProfiles = updatedProfiles,
             projectiles = remainingProjectiles,
             effects = activeEffects.takeLast(60),
             nextEntitySeq = seq,
@@ -493,7 +557,8 @@ class CombatManager(
     private fun findNearestVulnerableUnit(
         state: GameState,
         units: List<UnitEntity>,
-        faction: Faction,
+        attackerFaction: Faction,
+        attackerKingdomId: String,
         x: Float,
         y: Float,
         maxRange: Float
@@ -502,7 +567,9 @@ class CombatManager(
         var bestD2 = maxRange * maxRange
         for (i in units.indices) {
             val u = units[i]
-            if (u.faction != faction || u.hp <= 0f || u.activity == UnitActivity.LOADED_IN_ROC) continue
+            if (!areHostile(attackerFaction, attackerKingdomId, u.faction, u.ownerKingdomId) ||
+                u.hp <= 0f || u.activity == UnitActivity.LOADED_IN_ROC
+            ) continue
             if (peaceWarManager.isUnitProtected(state, u)) continue
             val dx = u.x - x
             val dy = u.y - y
@@ -518,16 +585,18 @@ class CombatManager(
     private fun findNearestVulnerableBuilding(
         state: GameState,
         buildings: List<Building>,
-        faction: Faction,
+        attackerFaction: Faction,
+        attackerKingdomId: String,
         x: Float,
         y: Float,
         maxRange: Float
-    ): Int = findPriorityBuilding(state, buildings, faction, x, y, maxRange) { true }
+    ): Int = findPriorityBuilding(state, buildings, attackerFaction, attackerKingdomId, x, y, maxRange) { true }
 
     private fun findPriorityBuilding(
         state: GameState,
         buildings: List<Building>,
-        faction: Faction,
+        attackerFaction: Faction,
+        attackerKingdomId: String,
         x: Float,
         y: Float,
         maxRange: Float,
@@ -537,7 +606,9 @@ class CombatManager(
         var bestD2 = maxRange * maxRange
         for (i in buildings.indices) {
             val b = buildings[i]
-            if (b.faction != faction || b.hp <= 0f || !predicate(b)) continue
+            if (!areHostile(attackerFaction, attackerKingdomId, b.faction, b.ownerKingdomId) ||
+                b.hp <= 0f || !predicate(b)
+            ) continue
             if (peaceWarManager.isBuildingProtected(state, b)) continue
             val dx = b.centerX - x
             val dy = b.centerY - y

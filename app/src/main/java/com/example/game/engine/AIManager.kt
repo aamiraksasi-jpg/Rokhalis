@@ -4,14 +4,15 @@ import com.example.game.config.GameConfig
 import com.example.game.model.BuildingType
 import com.example.game.model.Faction
 import com.example.game.model.GameState
+import com.example.game.model.MAIN_ENEMY_KINGDOM_ID
+import com.example.game.model.PLAYER_KINGDOM_ID
 import com.example.game.model.PeaceWarState
 import com.example.game.model.ResearchType
 import com.example.game.model.ResourceType
 import com.example.game.model.UnitActivity
 import com.example.game.model.UnitType
-import kotlin.math.cos
+import com.example.game.model.areHostile
 import kotlin.math.hypot
-import kotlin.math.sin
 
 class AIManager(
     private val buildingManager: BuildingManager,
@@ -24,8 +25,6 @@ class AIManager(
 ) {
 
     fun updateAI(state: GameState, chunks: ChunkManager, dt: Float): GameState {
-        if (state.enemyKingdom.defeated) return state
-
         val params = GameConfig.AI_DIFFICULTY[state.aiState.difficulty] ?: GameConfig.AI_DIFFICULTY.values.first()
         val newTimer = state.aiState.decisionTimer + dt
         if (newTimer < params.decisionIntervalSec) {
@@ -33,14 +32,31 @@ class AIManager(
         }
 
         var next = state.copy(aiState = state.aiState.copy(decisionTimer = 0f))
+        if (!next.enemyKingdom.defeated) {
+            next = updateMainEnemyKingdom(next, chunks, params)
+        }
+        next = updateEnemyKingdomSettlementsAndWarfare(next, chunks)
+        return next
+    }
+
+    private fun updateMainEnemyKingdom(
+        state: GameState,
+        chunks: ChunkManager,
+        params: GameConfig.AIDifficultyParams
+    ): GameState {
+        var next = state
         val home = next.enemyKingdom.territory
-        val eBuildings = next.buildings.filter { it.faction == Faction.ENEMY }
-        val eUnits = next.units.filter { it.faction == Faction.ENEMY }
+        val eBuildings = next.buildings.filter { it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID }
+        val eUnits = next.units.filter { it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID }
         val tc = eBuildings.find { it.type == BuildingType.TOWN_CENTER && it.isComplete }
 
         // 1. Keep idle workers busy gathering all needed resources or working farms
         next = agricultureManager.autoAssignIdleWorkerToUnmannedFarm(next, Faction.ENEMY)
-        val idleWorkers = next.units.filter { it.faction == Faction.ENEMY && it.type == UnitType.WORKER && it.activity == UnitActivity.IDLE }
+        val idleWorkers = next.units.filter {
+            it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID &&
+                it.type == UnitType.WORKER &&
+                it.activity == UnitActivity.IDLE
+        }
         if (idleWorkers.isNotEmpty()) {
             val needOrder = listOf(
                 ResourceType.WOOD,
@@ -53,8 +69,8 @@ class AIManager(
             val unitsMut = next.units.toMutableList()
             idleWorkers.forEachIndexed { idx, w ->
                 val wanted = needOrder[idx % needOrder.size]
-                val node = resourceManager.nearestNode(next.resourceNodes, wanted, home.centerX, home.centerY)
-                    ?: resourceManager.nearestNode(next.resourceNodes, null, home.centerX, home.centerY)
+                val node = resourceManager.nearestNode(next.resourceNodes, wanted, w.x, w.y)
+                    ?: resourceManager.nearestNode(next.resourceNodes, null, w.x, w.y)
                 if (node != null) {
                     val uIdx = unitsMut.indexOfFirst { it.id == w.id }
                     if (uIdx >= 0) {
@@ -71,12 +87,13 @@ class AIManager(
             next = next.copy(units = unitsMut)
         }
 
-        // 2. Construct core buildings progressively
-        val farms = eBuildings.count { it.type == BuildingType.FARM }
-        val houses = eBuildings.count { it.type == BuildingType.HOUSE }
-        val barracks = eBuildings.find { it.type == BuildingType.BARRACKS }
-        val tower = eBuildings.count { it.type == BuildingType.TOWER }
-        val nest = eBuildings.find { it.type == BuildingType.ROC_NEST }
+        // 2. Construct core buildings progressively near capital
+        val homeBuildings = eBuildings.filter { home.contains(it.centerX, it.centerY) }
+        val farms = homeBuildings.count { it.type == BuildingType.FARM }
+        val houses = homeBuildings.count { it.type == BuildingType.HOUSE }
+        val barracks = homeBuildings.find { it.type == BuildingType.BARRACKS }
+        val tower = homeBuildings.count { it.type == BuildingType.TOWER }
+        val nest = homeBuildings.find { it.type == BuildingType.ROC_NEST }
         val popUsed = buildingManager.populationUsed(next, Faction.ENEMY)
 
         fun tryBuildNearHome(type: BuildingType, dx: Int, dy: Int) {
@@ -86,7 +103,10 @@ class AIManager(
                 for (oy in -r..r step 2) {
                     for (ox in -r..r step 2) {
                         val before = next.buildings.size
-                        next = buildingManager.placeBuilding(next, chunks, Faction.ENEMY, type, tx + ox, ty + oy)
+                        next = buildingManager.placeBuilding(
+                            next, chunks, Faction.ENEMY, type, tx + ox, ty + oy,
+                            ownerKingdomId = MAIN_ENEMY_KINGDOM_ID
+                        )
                         if (next.buildings.size > before) return
                     }
                 }
@@ -100,66 +120,12 @@ class AIManager(
         else if (nest == null) tryBuildNearHome(BuildingType.ROC_NEST, 4, 4)
         else if (farms < 2) tryBuildNearHome(BuildingType.FARM, 5, 1)
 
-        // 2.5. Multi-settlement expansion & resource competition (AI fights for rich lands!)
-        if (next.enemyKingdom.settlements.size < GameConfig.AI_MAX_SETTLEMENTS &&
-            next.enemyKingdom.resources.gold >= 400
-        ) {
-            val bestNeutral = next.landParcels
-                .filter { it.ownerFaction == null && it.priceGold <= next.enemyKingdom.resources.gold }
-                .minByOrNull { p ->
-                    val d = hypot(p.centerX - home.centerX, p.centerY - home.centerY)
-                    val zoneBias = when (p.zoneType) {
-                        com.example.game.model.ResourceZoneType.GOLD_RICH -> -12f
-                        com.example.game.model.ResourceZoneType.STONE_RICH -> -8f
-                        com.example.game.model.ResourceZoneType.FOREST_RICH -> -5f
-                        else -> 0f
-                    }
-                    d + zoneBias
-                }
-            if (bestNeutral != null) {
-                next = territoryManager.purchaseRemoteParcel(next, resourceManager, Faction.ENEMY, bestNeutral.id)
-            }
-        }
-        // Build Settlement Center & defensive Tower inside owned AI settlements
-        next.enemyKingdom.settlements.forEach { stl ->
-            val sx = stl.baseTerritory.centerX.toInt()
-            val sy = stl.baseTerritory.centerY.toInt()
-            if (stl.centerBuildingId == null) {
-                var placed = false
-                for (r in 0..3) {
-                    if (placed) break
-                    for (oy in -r..r) {
-                        if (placed) break
-                        for (ox in -r..r) {
-                            val before = next.buildings.size
-                            next = buildingManager.placeBuilding(next, chunks, Faction.ENEMY, BuildingType.SETTLEMENT_CENTER, sx + ox, sy + oy)
-                            if (next.buildings.size > before) {
-                                placed = true
-                                break
-                            }
-                        }
-                    }
-                }
-            } else {
-                val hasLocalTower = next.buildings.any {
-                    it.faction == Faction.ENEMY && it.type == BuildingType.TOWER && stl.containsPoint(it.centerX, it.centerY)
-                }
-                if (!hasLocalTower && next.enemyKingdom.resources.stone >= 95 && next.enemyKingdom.resources.wood >= 50) {
-                    val before = next.buildings.size
-                    next = buildingManager.placeBuilding(next, chunks, Faction.ENEMY, BuildingType.TOWER, sx + 3, sy - 2)
-                    if (next.buildings.size == before) {
-                        next = buildingManager.placeBuilding(next, chunks, Faction.ENEMY, BuildingType.TOWER, sx - 3, sy + 2)
-                    }
-                }
-            }
-        }
-
-        // 3. Train workers & balanced military army
-        val workerCount = eUnits.count { it.type == UnitType.WORKER }
+        // 3. Train workers & balanced military army at capital
+        val workerCount = eUnits.count { it.type == UnitType.WORKER && home.contains(it.x, it.y) }
         if (tc != null && tc.trainingQueue.isEmpty() && workerCount < params.maxWorkers) {
             next = buildingManager.queueUnitTraining(next, Faction.ENEMY, tc.id, UnitType.WORKER)
         }
-        val readyBarracks = next.buildings.find { it.faction == Faction.ENEMY && it.type == BuildingType.BARRACKS && it.isComplete }
+        val readyBarracks = homeBuildings.find { it.type == BuildingType.BARRACKS && it.isComplete }
         if (readyBarracks != null && readyBarracks.trainingQueue.size < 2) {
             val mil = eUnits.filter { it.type.isMilitary }
             val pick = when {
@@ -176,39 +142,47 @@ class AIManager(
             next = researchManager.performResearch(next, Faction.ENEMY, ResearchType.UNIT_ATTACK)
         }
 
-        // 5. Defend own territory if enemy military units invade inside owned borders
+        // 5. Defend capital territory if any hostile military unit invades inside owned borders
         val invaders = next.units.filter {
-            it.faction == Faction.PLAYER &&
+            areHostile(it.faction, it.effectiveKingdomId, Faction.ENEMY, MAIN_ENEMY_KINGDOM_ID) &&
                 it.type.isMilitary &&
                 it.activity != UnitActivity.LOADED_IN_ROC &&
-                hypot(it.x - home.centerX, it.y - home.centerY) <= home.radius
+                home.contains(it.x, it.y)
         }
         if (invaders.isNotEmpty()) {
             val threat = invaders.first()
-            val defenders = next.units.filter {
-                it.faction == Faction.ENEMY && it.type.isMilitary && it.activity != UnitActivity.LOADED_IN_ROC
+            val defenderIds = next.units.filter {
+                it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID &&
+                    it.type.isMilitary &&
+                    it.activity != UnitActivity.LOADED_IN_ROC &&
+                    hypot(it.x - home.centerX, it.y - home.centerY) <= home.radius + 8f
+            }.map { it.id }.toSet()
+            if (defenderIds.isNotEmpty()) {
+                next = next.copy(
+                    units = next.units.map { u ->
+                        if (u.id in defenderIds) {
+                            u.copy(
+                                activity = UnitActivity.ATTACKING,
+                                targetEntityId = threat.id,
+                                targetX = threat.x,
+                                targetY = threat.y,
+                                path = emptyList()
+                            )
+                        } else u
+                    }
+                )
             }
-            val updated = next.units.map { u ->
-                if (u.id in defenders.map { it.id }.toSet()) {
-                    u.copy(activity = UnitActivity.ATTACKING, targetEntityId = threat.id, targetX = threat.x, targetY = threat.y, path = emptyList())
-                } else u
-            }
-            next = next.copy(units = updated)
         }
 
-        // 6. Enemy Roc scouting & strategic wave deployment (follows exact same protection & exposure rules)
-        val enemyMilitary = next.units.filter { it.faction == Faction.ENEMY && it.type.isMilitary }
-        val hasReadyNest = next.buildings.any { it.faction == Faction.ENEMY && it.type == BuildingType.ROC_NEST && it.isComplete }
+        // 6. Enemy Roc scouting & strategic wave deployment (same protection & exposure rules)
+        val enemyMilitary = next.units.filter { it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID && it.type.isMilitary }
+        val hasReadyNest = eBuildings.any { it.type == BuildingType.ROC_NEST && it.isComplete }
 
         if (next.elapsedTime >= next.aiState.nextAttackAt &&
             enemyMilitary.size >= params.minArmyBeforeWar &&
             hasReadyNest &&
             !next.aiState.isAttacking
         ) {
-            // Load enemy military into Enemy's UNIQUE Roc.
-            // If Player's main kingdom is PEACE-protected, raid an unprotected Player settlement if available,
-            // otherwise stage just outside the protected main kingdom border.
-            // Launching outside AI's own territory automatically exposes AI's main kingdom to WAR.
             next = deploymentManager.loadMilitaryUnitsIntoRoc(next, Faction.ENEMY)
             val pHome = next.playerKingdom.territory
             val playerProtected = next.playerKingdom.peaceWarState == PeaceWarState.PEACE && !next.playerKingdom.defeated
@@ -231,7 +205,6 @@ class AIManager(
                 )
             )
         } else if (next.aiState.isAttacking) {
-            // Retreat surviving enemy forces if wave is depleted
             val remainingOutside = peaceWarManager.countDeployedUnitsOutside(next, Faction.ENEMY)
             if (remainingOutside <= 1 && next.enemyRoc.loadedUnitIds.isEmpty()) {
                 next = deploymentManager.recallAllTroopsAndRoc(next, Faction.ENEMY)
@@ -243,10 +216,302 @@ class AIManager(
             next.elapsedTime > 15f &&
             next.enemyKingdom.peaceWarState == PeaceWarState.PEACE
         ) {
-            // Enable automatic land exploration for the rival kingdom's Eagle/Roc
             next = RocManager.setAutoExplore(next, Faction.ENEMY, true, chunks)
         }
 
         return next
+    }
+
+    /**
+     * Autonomous multi-kingdom AI loop:
+     * - Collects resources via settlement workers
+     * - Builds houses, warehouses, farms, barracks, towers inside owned square settlements
+     * - Recruits workers & soldiers inside settlements
+     * - Expands onto unclaimed neutral expansion zones by founding new square settlements (no gold land purchasing)
+     * - Defends settlements from intruders
+     * - Attacks rival enemy settlements, player settlements, and reclaims previously lost settlements
+     */
+    private fun updateEnemyKingdomSettlementsAndWarfare(
+        state: GameState,
+        chunks: ChunkManager
+    ): GameState {
+        var next = state
+        val profiles = next.enemyKingdomProfiles.filter { !it.defeated }
+        if (profiles.isEmpty()) return next
+
+        for (profile in profiles) {
+            val kId = profile.id
+            val ownedSettlements = next.enemyKingdom.settlements.filter { it.effectiveKingdomId == kId }
+
+            // 1. Keep idle workers in this kingdom gathering resources around their nearest settlement
+            val idleWorkers = next.units.filter {
+                it.effectiveKingdomId == kId &&
+                    it.type == UnitType.WORKER &&
+                    it.activity == UnitActivity.IDLE
+            }
+            if (idleWorkers.isNotEmpty()) {
+                val unitsMut = next.units.toMutableList()
+                idleWorkers.forEachIndexed { idx, w ->
+                    val wanted = when (idx % 5) {
+                        0 -> ResourceType.WOOD
+                        1 -> ResourceType.STONE
+                        2 -> ResourceType.GOLD
+                        3 -> ResourceType.IRON
+                        else -> ResourceType.COAL
+                    }
+                    val node = resourceManager.nearestNode(next.resourceNodes, wanted, w.x, w.y)
+                        ?: resourceManager.nearestNode(next.resourceNodes, null, w.x, w.y)
+                    if (node != null) {
+                        val uIdx = unitsMut.indexOfFirst { it.id == w.id }
+                        if (uIdx >= 0) {
+                            unitsMut[uIdx] = w.copy(
+                                activity = UnitActivity.GATHERING,
+                                targetEntityId = node.id,
+                                targetX = node.tileX + 0.5f,
+                                targetY = node.tileY + 0.5f,
+                                path = emptyList()
+                            )
+                        }
+                    }
+                }
+                next = next.copy(units = unitsMut)
+            }
+
+            // 2. Develop & fortify each settlement owned by this kingdom
+            for (stl in ownedSettlements) {
+                val sx = stl.baseTerritory.centerX.toInt()
+                val sy = stl.baseTerritory.centerY.toInt()
+                val localBuildings = next.buildings.filter {
+                    it.effectiveKingdomId == kId && stl.containsPoint(it.centerX, it.centerY)
+                }
+                val localCenter = localBuildings.find { it.type == BuildingType.SETTLEMENT_CENTER && it.isComplete }
+                val localBarracks = localBuildings.find { it.type == BuildingType.BARRACKS && it.isComplete }
+                val localTowers = localBuildings.count { it.type == BuildingType.TOWER }
+                val localHouses = localBuildings.count { it.type == BuildingType.HOUSE }
+                val localStorage = localBuildings.count { it.type == BuildingType.STORAGE }
+
+                if (localHouses < 2 && next.enemyKingdom.resources.wood >= 50) {
+                    next = tryPlaceInSettlement(next, chunks, kId, BuildingType.HOUSE, sx - 4, sy - 3, sx, sy)
+                } else if (localStorage < 1 && next.enemyKingdom.resources.wood >= 60) {
+                    next = tryPlaceInSettlement(next, chunks, kId, BuildingType.STORAGE, sx + 3, sy - 3, sx, sy)
+                } else if (localTowers < 2 && next.enemyKingdom.resources.stone >= 95 && next.enemyKingdom.resources.wood >= 50) {
+                    next = tryPlaceInSettlement(next, chunks, kId, BuildingType.TOWER, sx + 4, sy + 2, sx, sy)
+                } else if (localBarracks == null && next.enemyKingdom.resources.wood >= 100 && next.enemyKingdom.resources.stone >= 60) {
+                    next = tryPlaceInSettlement(next, chunks, kId, BuildingType.BARRACKS, sx - 4, sy + 2, sx, sy)
+                }
+
+                // Train workers & soldiers inside the settlement
+                val localWorkers = next.units.count {
+                    it.effectiveKingdomId == kId && it.type == UnitType.WORKER &&
+                        hypot(it.x - sx, it.y - sy) <= stl.baseTerritory.radius + 3f
+                }
+                if (localCenter != null && localCenter.trainingQueue.isEmpty() && localWorkers < 3) {
+                    next = buildingManager.queueUnitTraining(next, Faction.ENEMY, localCenter.id, UnitType.WORKER)
+                }
+                val localMil = next.units.count {
+                    it.effectiveKingdomId == kId && it.type.isMilitary &&
+                        hypot(it.x - sx, it.y - sy) <= stl.baseTerritory.radius + 4f
+                }
+                if (localBarracks != null && localBarracks.trainingQueue.isEmpty() && localMil < 5) {
+                    val unitType = if (localMil % 3 == 1) UnitType.ARCHER else UnitType.INFANTRY
+                    next = buildingManager.queueUnitTraining(next, Faction.ENEMY, localBarracks.id, unitType)
+                }
+
+                // Defend settlement against any hostile intruder (player or rival enemy kingdom)
+                val intruder = next.units.firstOrNull {
+                    areHostile(it.faction, it.effectiveKingdomId, Faction.ENEMY, kId) &&
+                        it.type.isMilitary &&
+                        it.activity != UnitActivity.LOADED_IN_ROC &&
+                        stl.containsPoint(it.x, it.y)
+                }
+                if (intruder != null) {
+                    val guardIds = next.units.filter {
+                        it.effectiveKingdomId == kId &&
+                            it.type.isMilitary &&
+                            it.activity != UnitActivity.LOADED_IN_ROC &&
+                            hypot(it.x - sx, it.y - sy) <= stl.baseTerritory.radius + 4f
+                    }.map { it.id }.toSet()
+                    if (guardIds.isNotEmpty()) {
+                        next = next.copy(
+                            units = next.units.map { u ->
+                                if (u.id in guardIds && u.activity != UnitActivity.ATTACKING) {
+                                    u.copy(
+                                        activity = UnitActivity.ATTACKING,
+                                        targetEntityId = intruder.id,
+                                        targetX = intruder.x,
+                                        targetY = intruder.y,
+                                        path = emptyList()
+                                    )
+                                } else u
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 3. Territorial expansion: found a new square settlement on an open neutral zone (no land purchase)
+            val stlCount = next.enemyKingdom.settlements.count { it.effectiveKingdomId == kId }
+            if (stlCount < GameConfig.AI_MAX_SETTLEMENTS &&
+                next.enemyKingdom.resources.wood >= 180 &&
+                next.enemyKingdom.resources.stone >= 140 &&
+                next.elapsedTime >= 30f
+            ) {
+                val anchorX = ownedSettlements.firstOrNull()?.baseTerritory?.centerX ?: next.enemyKingdom.territory.centerX
+                val anchorY = ownedSettlements.firstOrNull()?.baseTerritory?.centerY ?: next.enemyKingdom.territory.centerY
+                val openZone = next.expansionZones.firstOrNull { z ->
+                    territoryManager.canPlaceBuilding(
+                        next, chunks, Faction.ENEMY, BuildingType.SETTLEMENT_CENTER,
+                        z.centerX.toInt() - 1, z.centerY.toInt() - 1
+                    )
+                } ?: next.expansionZones.minByOrNull { hypot(it.centerX - anchorX, it.centerY - anchorY) }
+                if (openZone != null) {
+                    val before = next.buildings.size
+                    next = buildingManager.placeBuilding(
+                        next, chunks, Faction.ENEMY, BuildingType.SETTLEMENT_CENTER,
+                        openZone.centerX.toInt() - 1, openZone.centerY.toInt() - 1,
+                        ownerKingdomId = kId
+                    )
+                    if (next.buildings.size > before) {
+                        val newestStl = next.enemyKingdom.settlements.lastOrNull { it.effectiveKingdomId == kId }
+                        if (newestStl != null) {
+                            next = tryPlaceInSettlement(
+                                next, chunks, kId, BuildingType.TOWER,
+                                newestStl.baseTerritory.centerX.toInt() + 3,
+                                newestStl.baseTerritory.centerY.toInt() - 2,
+                                newestStl.baseTerritory.centerX.toInt(),
+                                newestStl.baseTerritory.centerY.toInt()
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Warfare, reclaim lost settlements, rival kingdom raids, and player counterattacks
+            val refreshedProfile = next.enemyKingdomProfiles.find { it.id == kId } ?: continue
+            if (next.elapsedTime >= refreshedProfile.nextAttackAt || refreshedProfile.isCounterAttacking) {
+                val readySoldiers = next.units.filter {
+                    it.effectiveKingdomId == kId &&
+                        it.type.isMilitary &&
+                        it.activity != UnitActivity.LOADED_IN_ROC &&
+                        it.activity != UnitActivity.ATTACKING
+                }
+                val minSqSize = if (refreshedProfile.isCounterAttacking) 2 else 3
+                if (readySoldiers.size >= minSqSize) {
+                    val target = pickAttackTarget(next, kId, refreshedProfile.isCounterAttacking)
+                    if (target != null) {
+                        val raidSize = (readySoldiers.size * 2 / 3).coerceAtLeast(2).coerceAtMost(5)
+                        val raiders = readySoldiers.take(raidSize).map { it.id }.toSet()
+                        next = next.copy(
+                            units = next.units.map { u ->
+                                if (u.id in raiders) {
+                                    u.copy(
+                                        activity = UnitActivity.ATTACKING,
+                                        targetEntityId = target.buildingId,
+                                        targetX = target.x,
+                                        targetY = target.y,
+                                        path = emptyList()
+                                    )
+                                } else u
+                            },
+                            enemyKingdomProfiles = next.enemyKingdomProfiles.map { p ->
+                                if (p.id == kId) {
+                                    p.copy(
+                                        nextAttackAt = next.elapsedTime + GameConfig.ENEMY_KINGDOM_RAID_INTERVAL_SEC,
+                                        isCounterAttacking = false
+                                    )
+                                } else p
+                            }
+                        )
+                    } else {
+                        next = next.copy(
+                            enemyKingdomProfiles = next.enemyKingdomProfiles.map { p ->
+                                if (p.id == kId) {
+                                    p.copy(
+                                        nextAttackAt = next.elapsedTime + 25f,
+                                        isCounterAttacking = false
+                                    )
+                                } else p
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        return next
+    }
+
+    private data class RaidTarget(val x: Float, val y: Float, val buildingId: String?)
+
+    private fun pickAttackTarget(state: GameState, attackerKingdomId: String, isCounterAttack: Boolean): RaidTarget? {
+        val anchor = state.enemyKingdom.settlements
+            .firstOrNull { it.effectiveKingdomId == attackerKingdomId }
+            ?.baseTerritory
+            ?: state.enemyKingdom.territory
+
+        // Priority 1: Reclaim a previously lost settlement that originally belonged to this kingdom
+        val lostOwn = state.allSettlements()
+            .filter { it.originalKingdomId == attackerKingdomId && it.effectiveKingdomId != attackerKingdomId }
+            .minByOrNull { hypot(it.baseTerritory.centerX - anchor.centerX, it.baseTerritory.centerY - anchor.centerY) }
+        if (lostOwn != null) {
+            return RaidTarget(lostOwn.baseTerritory.centerX, lostOwn.baseTerritory.centerY, lostOwn.centerBuildingId)
+        }
+
+        // Priority 2: Counterattack player settlements (or exposed capital) after losing a settlement
+        if (isCounterAttack) {
+            val pStl = state.playerKingdom.settlements.minByOrNull {
+                hypot(it.baseTerritory.centerX - anchor.centerX, it.baseTerritory.centerY - anchor.centerY)
+            }
+            if (pStl != null) {
+                return RaidTarget(pStl.baseTerritory.centerX, pStl.baseTerritory.centerY, pStl.centerBuildingId)
+            }
+            if (state.playerKingdom.peaceWarState == PeaceWarState.WAR && !state.playerKingdom.defeated) {
+                val pTc = state.buildings.find { it.faction == Faction.PLAYER && it.type == BuildingType.TOWN_CENTER }
+                return RaidTarget(state.playerKingdom.territory.centerX, state.playerKingdom.territory.centerY, pTc?.id)
+            }
+        }
+
+        // Priority 3: Nearest hostile settlement (rival enemy kingdom OR player unprotected settlement)
+        val hostileSettlement = state.allSettlements()
+            .filter { stl ->
+                val targetFaction = if (stl.effectiveKingdomId == PLAYER_KINGDOM_ID) Faction.PLAYER else Faction.ENEMY
+                areHostile(Faction.ENEMY, attackerKingdomId, targetFaction, stl.effectiveKingdomId)
+            }
+            .minByOrNull { hypot(it.baseTerritory.centerX - anchor.centerX, it.baseTerritory.centerY - anchor.centerY) }
+        if (hostileSettlement != null) {
+            return RaidTarget(
+                hostileSettlement.baseTerritory.centerX,
+                hostileSettlement.baseTerritory.centerY,
+                hostileSettlement.centerBuildingId
+            )
+        }
+
+        // Priority 4: Attack player's exposed main kingdom if in WAR
+        if (state.playerKingdom.peaceWarState == PeaceWarState.WAR && !state.playerKingdom.defeated) {
+            val pTc = state.buildings.find { it.faction == Faction.PLAYER && it.type == BuildingType.TOWN_CENTER }
+            return RaidTarget(state.playerKingdom.territory.centerX, state.playerKingdom.territory.centerY, pTc?.id)
+        }
+        return null
+    }
+
+    private fun tryPlaceInSettlement(
+        state: GameState,
+        chunks: ChunkManager,
+        ownerKingdomId: String,
+        type: BuildingType,
+        prefX: Int,
+        prefY: Int,
+        centerX: Int,
+        centerY: Int
+    ): GameState {
+        val offsets = listOf(0 to 0, 1 to 0, -1 to 0, 0 to 1, 0 to -1, 2 to 1, -2 to -1)
+        for ((ox, oy) in offsets) {
+            val tx = prefX + ox
+            val ty = prefY + oy
+            if (kotlin.math.abs(tx - centerX) > 6 || kotlin.math.abs(ty - centerY) > 6) continue
+            val before = state.buildings.size
+            val updated = buildingManager.placeBuilding(state, chunks, Faction.ENEMY, type, tx, ty, ownerKingdomId = ownerKingdomId)
+            if (updated.buildings.size > before) return updated
+        }
+        return state
     }
 }

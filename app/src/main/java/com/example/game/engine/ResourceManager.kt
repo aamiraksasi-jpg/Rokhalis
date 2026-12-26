@@ -79,7 +79,7 @@ class ResourceManager {
         // Only allow upgrading sites inside owned territory
         if (!state.kingdom(faction).containsPoint(node.tileX + 0.5f, node.tileY + 0.5f)) {
             return if (faction == Faction.PLAYER) {
-                state.copy(statusMessageAr = "اشترِ الأرض المحيطة أولاً لترقية هذا الموقع")
+                state.copy(statusMessageAr = "أسّس مستوطنة أو افتح المنطقة المحيطة أولاً لترقية هذا الموقع")
             } else state
         }
         val nextDef = GameConfig.resourceSiteLevelDef(node.level + 1)

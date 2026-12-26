@@ -189,71 +189,50 @@ class TerrainGenerator(private val seed: Long) {
     }
 
     /**
-     * Generates neutral purchasable resource-rich land parcels spread across the world
-     * (outside both capitals' initial territories). Each parcel includes matching deposits
-     * and a dynamic gold price linked to its zone type and total resource richness.
+     * Generates open resource-rich neutral expansion zones across the world map
+     * (no gold purchasing — players and AI kingdoms expand by founding a Settlement Center
+     * directly or by conquering rival settlements).
      */
-    fun generatePurchasableLandParcels(
+    fun generateExpansionZones(
         worldW: Int,
         worldH: Int,
         existingNodes: List<ResourceNode>
-    ): Pair<List<com.example.game.model.LandParcel>, List<ResourceNode>> {
+    ): Pair<List<com.example.game.model.ExpansionZone>, List<ResourceNode>> {
         val rng = Random(seed xor 0x2F71L)
-        val (px, py) = playerHomeCenter()
-        val (ex, ey) = enemyHomeCenter()
         val addedNodes = mutableListOf<ResourceNode>()
         val allNodes = existingNodes.toMutableList()
         var seq = 1
-        var parcelSeq = 1
-        val parcels = mutableListOf<com.example.game.model.LandParcel>()
-        val radius = GameConfig.REMOTE_SETTLEMENT_RADIUS
+        var zoneSeq = 1
+        val zones = mutableListOf<com.example.game.model.ExpansionZone>()
+        val half = GameConfig.SETTLEMENT_SQUARE_HALF_SIZE
 
         val templates = listOf(
-            // Central contested war-for-resources valleys (4)
-            com.example.game.model.ResourceZoneType.GOLD_RICH to (0.50f to 0.16f),
-            com.example.game.model.ResourceZoneType.FERTILE_FARM to (0.50f to 0.39f),
-            com.example.game.model.ResourceZoneType.GOLD_RICH to (0.50f to 0.61f),
-            com.example.game.model.ResourceZoneType.STONE_RICH to (0.50f to 0.84f),
-            // Player-side expansion zones (5)
-            com.example.game.model.ResourceZoneType.STONE_RICH to (0.13f to 0.16f),
-            com.example.game.model.ResourceZoneType.FOREST_RICH to (0.31f to 0.16f),
-            com.example.game.model.ResourceZoneType.STANDARD to (0.34f to 0.35f),
-            com.example.game.model.ResourceZoneType.FERTILE_FARM to (0.34f to 0.65f),
-            com.example.game.model.ResourceZoneType.GOLD_RICH to (0.13f to 0.84f),
-            // Enemy-side expansion zones (5, symmetric and contestable during war)
-            com.example.game.model.ResourceZoneType.STONE_RICH to (0.87f to 0.16f),
-            com.example.game.model.ResourceZoneType.FOREST_RICH to (0.69f to 0.16f),
-            com.example.game.model.ResourceZoneType.STANDARD to (0.66f to 0.35f),
-            com.example.game.model.ResourceZoneType.FERTILE_FARM to (0.66f to 0.65f),
-            com.example.game.model.ResourceZoneType.GOLD_RICH to (0.87f to 0.84f)
+            // Open neutral strategic resource zones for founding new settlements
+            com.example.game.model.ResourceZoneType.FERTILE_FARM to (48f to 33f),
+            com.example.game.model.ResourceZoneType.GOLD_RICH to (48f to 48f),
+            com.example.game.model.ResourceZoneType.FOREST_RICH to (15f to 15f),
+            com.example.game.model.ResourceZoneType.STONE_RICH to (15f to 65f)
         )
 
-        templates.forEach { (zone, frac) ->
-            val cx = (worldW * frac.first + rng.nextInt(-1, 2)).coerceIn(radius + 3f, worldW - radius - 3f)
-            val cy = (worldH * frac.second + rng.nextInt(-1, 2)).coerceIn(radius + 3f, worldH - radius - 3f)
-            if (hypot(cx - px, cy - py) < GameConfig.INITIAL_TERRITORY_RADIUS + radius * 0.55f) return@forEach
-            if (hypot(cx - ex, cy - ey) < GameConfig.INITIAL_TERRITORY_RADIUS + radius * 0.55f) return@forEach
-            if (parcels.any { hypot(it.centerX - cx, it.centerY - cy) < radius * 1.38f }) return@forEach
+        templates.forEach { (zone, pos) ->
+            val cx = pos.first.coerceIn(half + 2f, worldW - half - 2f)
+            val cy = pos.second.coerceIn(half + 2f, worldH - half - 2f)
 
-            // Seed matching natural deposits inside this parcel
             val seedTypes: List<Pair<ResourceType, Int>> = when (zone) {
                 com.example.game.model.ResourceZoneType.GOLD_RICH -> listOf(ResourceType.GOLD to 4, ResourceType.STONE to 2)
-                com.example.game.model.ResourceZoneType.FOREST_RICH -> listOf(ResourceType.WOOD to 7, ResourceType.COAL to 1)
+                com.example.game.model.ResourceZoneType.FOREST_RICH -> listOf(ResourceType.WOOD to 6, ResourceType.COAL to 2)
                 com.example.game.model.ResourceZoneType.STONE_RICH -> listOf(ResourceType.STONE to 4, ResourceType.IRON to 3, ResourceType.COPPER to 2)
-                com.example.game.model.ResourceZoneType.FERTILE_FARM -> listOf(ResourceType.WOOD to 3, ResourceType.GOLD to 1)
-                com.example.game.model.ResourceZoneType.STANDARD -> listOf(ResourceType.WOOD to 2, ResourceType.STONE to 1)
+                com.example.game.model.ResourceZoneType.FERTILE_FARM -> listOf(ResourceType.WOOD to 3, ResourceType.GOLD to 2)
+                com.example.game.model.ResourceZoneType.STANDARD -> listOf(ResourceType.WOOD to 2, ResourceType.STONE to 2)
             }
             seedTypes.forEach { (rType, cnt) ->
                 val baseAmt = GameConfig.RESOURCE_DEFS[rType]?.baseNodeAmount ?: 200
                 repeat(cnt) {
                     val tx = (cx.toInt() + rng.nextInt(-5, 6)).coerceIn(3, worldW - 4)
                     val ty = (cy.toInt() + rng.nextInt(-5, 6)).coerceIn(3, worldH - 4)
-                    if (hypot(tx + 0.5f - cx, ty + 0.5f - cy) <= radius - 2f &&
-                        generateTile(tx, ty).walkable &&
-                        allNodes.none { it.tileX == tx && it.tileY == ty }
-                    ) {
+                    if (generateTile(tx, ty).walkable && allNodes.none { it.tileX == tx && it.tileY == ty }) {
                         val node = ResourceNode(
-                            id = "parcel_res_${parcelSeq}_${seq++}",
+                            id = "zone_res_${zoneSeq}_${seq++}",
                             type = rType,
                             tileX = tx,
                             tileY = ty,
@@ -266,23 +245,17 @@ class TerrainGenerator(private val seed: Long) {
                 }
             }
 
-            // Compute price from zone base price + resource richness inside the parcel
-            val basePrice = GameConfig.LAND_PARCEL_BASE_PRICE_GOLD[zone] ?: 400
-            val richnessCount = allNodes.count { hypot(it.tileX + 0.5f - cx, it.tileY + 0.5f - cy) <= radius }
-            val dynamicPrice = basePrice + (richnessCount * 25).coerceAtMost(350)
-
-            parcels.add(
-                com.example.game.model.LandParcel(
-                    id = "parcel_${parcelSeq++}",
+            zones.add(
+                com.example.game.model.ExpansionZone(
+                    id = "zone_${zoneSeq++}",
                     zoneType = zone,
                     centerX = cx,
                     centerY = cy,
-                    radius = radius,
-                    priceGold = dynamicPrice
+                    radius = half
                 )
             )
         }
 
-        return parcels to addedNodes
+        return zones to addedNodes
     }
 }

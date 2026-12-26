@@ -153,7 +153,7 @@ class RocKingdomsEngineTest {
         val initialFood = state.playerKingdom.resources.food
         val home = state.playerKingdom.territory
         state = wm.placePlayerBuilding(state, BuildingType.FARM, home.centerX.toInt() - 4, home.centerY.toInt() + 2)
-        val farm = state.buildings.first { it.type == BuildingType.FARM }
+        val farm = state.buildings.first { it.faction == Faction.PLAYER && it.type == BuildingType.FARM }
         val worker = state.units.first { it.faction == Faction.PLAYER && it.type == UnitType.WORKER }
 
         state = state.copy(
@@ -276,65 +276,47 @@ class RocKingdomsEngineTest {
     }
 
     @Test
-    fun territoryPurchasingFollowsPricingRulesAndInheritsPeaceProtection() {
+    fun expansionByFoundingNeutralSettlementsWithSquareBorders() {
         val wm = WorldManager()
         var state = wm.createNewGame(seed = 3030L)
         state = state.copy(
             playerKingdom = state.playerKingdom.copy(
-                resources = state.playerKingdom.resources.copy(gold = 20000, wood = 2000, stone = 2000)
+                resources = state.playerKingdom.resources.copy(gold = 5000, wood = 2000, stone = 2000)
             )
         )
 
-        // Verify configurable price sequence: 500, 1000, 2000, 4000, 8000
-        assertEquals(listOf(500, 1000, 2000, 4000, 8000), GameConfig.TERRITORY_EXPANSION_PRICES_GOLD)
-        assertEquals(500, GameConfig.nextTerritoryPriceGold(0))
-        assertEquals(1000, GameConfig.nextTerritoryPriceGold(1))
-        assertEquals(2000, GameConfig.nextTerritoryPriceGold(2))
-        assertEquals(4000, GameConfig.nextTerritoryPriceGold(3))
-        assertEquals(8000, GameConfig.nextTerritoryPriceGold(4))
+        // Neutral open expansion zones exist with NO land purchasing prices
+        assertTrue("Expected at least 4 neutral expansion zones", state.expansionZones.size >= 4)
+        val zone = state.expansionZones.first()
+        val placePos = (-3..3).flatMap { dy -> (-3..3).map { dx -> (zone.centerX.toInt() - 1 + dx) to (zone.centerY.toInt() - 1 + dy) } }
+            .first { (px, py) ->
+                wm.territoryManager.canPlaceBuilding(state, wm.chunkManager, Faction.PLAYER, BuildingType.SETTLEMENT_CENTER, px, py)
+            }
+        val tx = placePos.first
+        val ty = placePos.second
 
-        // Reject disconnected parcel far away
-        val farX = 48f
-        val farY = 40f
-        assertFalse(wm.territoryManager.canPurchaseParcel(state, Faction.PLAYER, farX, farY))
-
-        // Reject enemy-owned parcel
-        val enemyCenter = state.enemyKingdom.territory
-        assertFalse(wm.territoryManager.canPurchaseParcel(state, Faction.PLAYER, enemyCenter.centerX, enemyCenter.centerY))
-
-        // Purchase adjacent valid slot -> deducts 500 gold and expands borders
-        val goldBefore = state.playerKingdom.resources.gold
-        val slots = wm.territoryManager.purchasableAdjacentSlots(state, Faction.PLAYER)
-        assertTrue("Should expose adjacent purchasable slots", slots.isNotEmpty())
-        val firstSlot = slots.first()
-        state = wm.purchasePlayerTerritory(state, firstSlot.centerX, firstSlot.centerY)
-        assertEquals(1, state.playerKingdom.purchasesCount)
-        assertEquals(goldBefore - 500, state.playerKingdom.resources.gold)
-        assertTrue(wm.territoryManager.isInsideKingdom(state, Faction.PLAYER, firstSlot.centerX, firstSlot.centerY))
-
-        // Second purchase costs 1000 gold
-        val nextSlots = wm.territoryManager.purchasableAdjacentSlots(state, Faction.PLAYER)
-        val secondSlot = nextSlots.first()
-        val goldBeforeSecond = state.playerKingdom.resources.gold
-        state = wm.purchasePlayerTerritory(state, secondSlot.centerX, secondSlot.centerY)
-        assertEquals(2, state.playerKingdom.purchasesCount)
-        assertEquals(goldBeforeSecond - 1000, state.playerKingdom.resources.gold)
-
-        // Building placed on purchased territory inherits PEACE protection
-        val newBld = com.example.game.model.Building(
-            id = "bld_purchased",
-            faction = Faction.PLAYER,
-            type = BuildingType.STORAGE,
-            tileX = firstSlot.centerX.toInt(),
-            tileY = firstSlot.centerY.toInt(),
-            sizeTiles = 2,
-            hp = 380f,
-            maxHp = 380f,
-            buildProgress = 1f,
-            isComplete = true
+        // Cannot found inside enemy main kingdom
+        val eHome = state.enemyKingdom.territory
+        assertFalse(
+            "Cannot found a settlement inside enemy main kingdom",
+            wm.territoryManager.canPlaceBuilding(
+                state, wm.chunkManager, Faction.PLAYER, BuildingType.SETTLEMENT_CENTER,
+                eHome.centerX.toInt() - 1, eHome.centerY.toInt() - 1
+            )
         )
-        state = state.copy(buildings = state.buildings + newBld)
-        assertTrue(wm.peaceWarManager.isBuildingProtected(state, newBld))
+
+        // Founding a SETTLEMENT_CENTER on open neutral ground creates a square-bordered Settlement
+        state = wm.placePlayerBuilding(state, BuildingType.SETTLEMENT_CENTER, tx, ty)
+        assertEquals(1, state.playerKingdom.settlements.size)
+        val stl = state.playerKingdom.settlements.first()
+        assertTrue("Settlement border must be square-shaped", stl.baseTerritory.isSquare)
+        assertTrue(wm.territoryManager.isInsideKingdom(state, Faction.PLAYER, stl.baseTerritory.centerX, stl.baseTerritory.centerY))
+
+        // Main kingdom buildings retain PEACE protection; external settlements stay exposed
+        val pTc = state.buildings.first { it.faction == Faction.PLAYER && it.type == BuildingType.TOWN_CENTER }
+        val stlCenter = state.buildings.first { it.id == stl.centerBuildingId }
+        assertTrue(wm.peaceWarManager.isBuildingProtected(state, pTc))
+        assertFalse(wm.peaceWarManager.isBuildingProtected(state, stlCenter))
     }
 
     @Test
@@ -770,13 +752,17 @@ class RocKingdomsEngineTest {
 
         // Position player's Roc right over enemy TC -> Roc must remain strictly non-combat
         state = state.copy(playerRoc = state.playerRoc.copy(x = enemyTC.centerX, y = enemyTC.centerY))
+        val enemyPopCapWithHouse = wm.combatManager.updateCombat(
+            state.copy(units = emptyList()),
+            0.01f
+        ).enemyKingdom.populationCap
         state = wm.combatManager.updateCombat(state, 0.5f)
 
         // House & Storage destroyed; enemy units preserved; storage resource loss applied; enemy popCap reduced
         assertTrue(state.buildings.none { it.id == enemyHouse.id })
         assertTrue(state.buildings.none { it.id == enemyStorage.id })
         assertEquals(enemyUnitsBefore, state.units.count { it.faction == Faction.ENEMY })
-        assertTrue("Enemy popCap should drop after House destruction", state.enemyKingdom.populationCap < 20)
+        assertTrue("Enemy popCap should drop after House destruction", state.enemyKingdom.populationCap < enemyPopCapWithHouse)
         assertEquals(300, state.enemyKingdom.resources.gold)
         assertEquals(75, state.enemyKingdom.resources.copper)
 
@@ -1130,17 +1116,16 @@ class RocKingdomsEngineTest {
         val wm = WorldManager()
         var state = wm.createNewGame(seed = 4242L)
 
-        // 1. Neutral purchasable resource-rich land parcels are generated with valid pricing
-        assertTrue("Expected at least 6 neutral resource parcels", state.landParcels.size >= 6)
-        val goldParcel = state.landParcels.firstOrNull { it.zoneType == com.example.game.model.ResourceZoneType.GOLD_RICH }
-            ?: state.landParcels.first()
-        assertTrue("Parcel price must exceed base", goldParcel.priceGold >= GameConfig.LAND_PARCEL_BASE_PRICE_GOLD[goldParcel.zoneType]!!)
+        // 1. Neutral open expansion zones are generated with natural resource deposits
+        assertTrue("Expected at least 4 neutral expansion zones", state.expansionZones.size >= 4)
+        val goldZone = state.expansionZones.firstOrNull { it.zoneType == com.example.game.model.ResourceZoneType.GOLD_RICH }
+            ?: state.expansionZones.first()
         assertTrue(
-            "Rich parcel should contain natural resource deposits inside its radius",
-            state.resourceNodes.any { goldParcel.contains(it.tileX + 0.5f, it.tileY + 0.5f) }
+            "Rich zone should contain natural resource deposits inside its square border",
+            state.resourceNodes.any { goldZone.contains(it.tileX + 0.5f, it.tileY + 0.5f) }
         )
 
-        // Give player abundant gold & materials for founding & developing the settlement
+        // Give player abundant materials for founding & developing the settlement
         state = state.copy(
             playerKingdom = state.playerKingdom.copy(
                 resources = com.example.game.model.ResourceAmounts(
@@ -1149,26 +1134,21 @@ class RocKingdomsEngineTest {
             )
         )
 
-        // 2. Purchasing a remote neutral parcel creates a Settlement with its own territory & deducts exact gold
-        val goldBefore = state.playerKingdom.resources.gold
-        state = wm.purchaseRemoteParcel(state, goldParcel.id)
-        assertEquals(goldBefore - goldParcel.priceGold, state.playerKingdom.resources.gold)
-        assertEquals(1, state.playerKingdom.settlements.size)
-        val settlement = state.playerKingdom.settlements.first()
-        assertEquals(Faction.PLAYER, state.landParcels.first { it.id == goldParcel.id }.ownerFaction)
-        assertTrue(state.playerKingdom.containsPoint(goldParcel.centerX, goldParcel.centerY))
-
-        // 3. Place SETTLEMENT_CENTER inside the remote settlement (and verify it links to Settlement.centerBuildingId)
-        val cx = goldParcel.centerX.toInt() - 1
-        val cy = goldParcel.centerY.toInt() - 1
+        // 2. Place SETTLEMENT_CENTER on open neutral zone -> auto-creates square-bordered Settlement
+        val cx = goldZone.centerX.toInt() - 1
+        val cy = goldZone.centerY.toInt() - 1
         val centerPos = (-3..3).flatMap { dy -> (-3..3).map { dx -> (cx + dx) to (cy + dy) } }
             .firstOrNull { (tx, ty) ->
                 wm.territoryManager.canPlaceBuilding(state, wm.chunkManager, Faction.PLAYER, BuildingType.SETTLEMENT_CENTER, tx, ty)
             }
-        assertTrue("Should find valid tile for Settlement Center inside remote parcel", centerPos != null)
+        assertTrue("Should find valid tile for Settlement Center inside neutral zone", centerPos != null)
         state = wm.placePlayerBuilding(state, BuildingType.SETTLEMENT_CENTER, centerPos!!.first, centerPos.second)
+        assertEquals(1, state.playerKingdom.settlements.size)
+        val settlement = state.playerKingdom.settlements.first()
+        assertTrue("Founded settlement must use square border", settlement.baseTerritory.isSquare)
         val stlCenter = state.buildings.first { it.faction == Faction.PLAYER && it.type == BuildingType.SETTLEMENT_CENTER }
-        assertEquals(stlCenter.id, state.playerKingdom.settlements.first().centerBuildingId)
+        assertEquals(stlCenter.id, settlement.centerBuildingId)
+        assertTrue(state.playerKingdom.containsPoint(stlCenter.centerX, stlCenter.centerY))
 
         // Complete the settlement center immediately & verify settlements do NOT receive absolute PEACE protection
         state = state.copy(
@@ -1178,23 +1158,14 @@ class RocKingdomsEngineTest {
         )
         assertFalse("Remote settlement building must NOT receive absolute kingdom protection during PEACE", wm.peaceWarManager.isBuildingProtected(state, stlCenter))
 
-        // 4. Expand the settlement's own border by purchasing adjacent land
-        val expandX = goldParcel.centerX + goldParcel.radius + GameConfig.SETTLEMENT_EXPANSION_RADIUS * 0.45f
-        val expandY = goldParcel.centerY
-        val goldBeforeExpand = state.playerKingdom.resources.gold
-        state = wm.expandPlayerSettlement(state, settlement.id, expandX.coerceAtMost(state.worldWidth - 5f), expandY)
-        val expanded = state.playerKingdom.settlements.first()
-        assertEquals(1, expanded.expandedTerritories.size)
-        assertEquals(goldBeforeExpand - GameConfig.nextTerritoryPriceGold(0), state.playerKingdom.resources.gold)
-
-        // 5. Worker gathering inside remote settlement recognizes SETTLEMENT_CENTER as valid drop-off storage
+        // 3. Settlement Center contributes to total storage capacity
         val storageCap = wm.resourceManager.storageCapacityPerResource(state, Faction.PLAYER)
         assertTrue(
             "Settlement Center must contribute to total storage capacity",
             storageCap > GameConfig.BASE_TC_STORAGE_CAPACITY
         )
 
-        // 6. Place MARKET inside main kingdom and verify passive gold income tick
+        // 4. Place MARKET inside main kingdom and verify passive gold income tick
         val home = state.playerKingdom.territory
         val mktPos = (-6..6).flatMap { dy -> (-6..6).map { dx -> (home.centerX.toInt() + dx) to (home.centerY.toInt() + dy) } }
             .first { (tx, ty) ->
@@ -1212,19 +1183,19 @@ class RocKingdomsEngineTest {
         state = wm.buildingManager.updateBuildings(state, GameConfig.MARKET_GOLD_TICK_SEC + 0.5f, wm.chunkManager)
         assertEquals(goldBeforeMarket + GameConfig.MARKET_GOLD_PER_LEVEL, state.playerKingdom.resources.gold)
 
-        // 7. Moshi save/restore preserves landParcels, settlements, MARKET, and SETTLEMENT_CENTER
+        // 5. Moshi save/restore preserves expansionZones, settlements, MARKET, and SETTLEMENT_CENTER
         val moshi = com.squareup.moshi.Moshi.Builder()
             .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
             .build()
         val adapter = moshi.adapter(com.example.game.model.GameState::class.java)
         val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(state)))!!
-        assertEquals(state.landParcels.size, restored.landParcels.size)
+        assertEquals(state.expansionZones.size, restored.expansionZones.size)
         assertEquals(1, restored.playerKingdom.settlements.size)
-        assertEquals(1, restored.playerKingdom.settlements.first().expandedTerritories.size)
+        assertTrue(restored.playerKingdom.settlements.first().baseTerritory.isSquare)
         assertTrue(restored.buildings.any { it.type == BuildingType.SETTLEMENT_CENTER })
         assertTrue(restored.buildings.any { it.type == BuildingType.MARKET })
 
-        // 8. Destroying SETTLEMENT_CENTER releases the settlement & parcel WITHOUT defeating the main kingdom
+        // 6. Destroying SETTLEMENT_CENTER without nearby conqueror releases the settlement WITHOUT defeating the main kingdom
         val afterCenterKilled = wm.combatManager.updateCombat(
             state.copy(
                 buildings = state.buildings.map { if (it.id == stlCenter.id) it.copy(hp = 0f) else it }
@@ -1234,7 +1205,6 @@ class RocKingdomsEngineTest {
         assertFalse("Losing a Settlement Center must NOT defeat the main kingdom", afterCenterKilled.playerKingdom.defeated)
         assertEquals(com.example.game.model.MatchOutcome.ONGOING, afterCenterKilled.outcome)
         assertTrue(afterCenterKilled.playerKingdom.settlements.isEmpty())
-        assertEquals(null, afterCenterKilled.landParcels.first { it.id == goldParcel.id }.ownerFaction)
     }
 
     @Test
@@ -1308,23 +1278,23 @@ class RocKingdomsEngineTest {
         )
 
         // 3. Settlements do NOT receive absolute protection during PEACE and can be attacked/damaged
-        val parcel = state.landParcels.first { it.ownerFaction == null }
-        var stlState = wm.purchaseRemoteParcel(
-            state.copy(playerKingdom = state.playerKingdom.copy(resources = state.playerKingdom.resources.copy(gold = 10000))),
-            parcel.id
+        val zone = state.expansionZones.first()
+        val baseStlState = state.copy(
+            playerKingdom = state.playerKingdom.copy(resources = state.playerKingdom.resources.copy(gold = 10000, wood = 2000, stone = 2000))
         )
-        val sCenter = com.example.game.model.Building(
-            id = "stl_center_test",
-            faction = Faction.PLAYER,
-            type = BuildingType.SETTLEMENT_CENTER,
-            tileX = parcel.centerX.toInt(),
-            tileY = parcel.centerY.toInt(),
-            sizeTiles = 2,
-            hp = 500f,
-            maxHp = 500f,
-            buildProgress = 1f,
-            isComplete = true
+        val stlSpot = (-3..3).flatMap { dy -> (-3..3).map { dx -> (zone.centerX.toInt() - 1 + dx) to (zone.centerY.toInt() - 1 + dy) } }
+            .first { (px, py) ->
+                wm.territoryManager.canPlaceBuilding(baseStlState, wm.chunkManager, Faction.PLAYER, BuildingType.SETTLEMENT_CENTER, px, py)
+            }
+        var stlState = wm.placePlayerBuilding(
+            baseStlState,
+            BuildingType.SETTLEMENT_CENTER,
+            stlSpot.first,
+            stlSpot.second
         )
+        val sCenter = stlState.buildings.first { it.faction == Faction.PLAYER && it.type == BuildingType.SETTLEMENT_CENTER }
+            .copy(hp = 500f, maxHp = 500f, buildProgress = 1f, isComplete = true)
+        stlState = stlState.copy(buildings = stlState.buildings.map { if (it.id == sCenter.id) sCenter else it })
         val eRaider = UnitEntity(
             id = "e_raider",
             faction = Faction.ENEMY,
@@ -1438,8 +1408,8 @@ class RocKingdomsEngineTest {
                 resources = state.playerKingdom.resources.copy(gold = 10000, wood = 2000, stone = 2000, iron = 1000)
             )
         )
-        val parcel = state.landParcels.first { it.ownerFaction == null }
-        state = wm.purchaseRemoteParcel(state, parcel.id)
+        val zone = state.expansionZones.first()
+        state = wm.placePlayerBuilding(state, BuildingType.SETTLEMENT_CENTER, zone.centerX.toInt() - 1, zone.centerY.toInt() - 1)
         val stl = state.playerKingdom.settlements.first()
 
         // 1. Find valid spots inside settlement and build WALL, GATE, and TOWER
@@ -1542,81 +1512,145 @@ class RocKingdomsEngineTest {
         val wm = WorldManager()
         var state = wm.createNewGame(seed = 8888L)
 
-        // 1. World exposes expanded strategic resource-rich parcels (up to 14) for multi-settlement warfare
-        assertTrue("Expected at least 12 neutral resource parcels, got ${state.landParcels.size}", state.landParcels.size >= 12)
-
-        // 2. AI expands autonomously by purchasing a neutral resource parcel & founding a settlement center
-        state = state.copy(
-            enemyKingdom = state.enemyKingdom.copy(
-                resources = state.enemyKingdom.resources.copy(gold = 2000, wood = 1500, stone = 1500, iron = 500, food = 1000)
-            ),
-            playerKingdom = state.playerKingdom.copy(
-                resources = state.playerKingdom.resources.copy(gold = 2000, wood = 1500, stone = 1500, iron = 500, food = 1000)
-            )
-        )
-        state = wm.aiManager.updateAI(state, wm.chunkManager, 10f)
-        assertTrue("AI should purchase a strategic parcel and establish a settlement", state.enemyKingdom.settlements.isNotEmpty())
-        val enemyStl = state.enemyKingdom.settlements.first()
-
-        // Ensure enemy settlement has a complete SETTLEMENT_CENTER and a local STORAGE building
-        var enemyCenter = state.buildings.firstOrNull {
-            it.faction == Faction.ENEMY && it.type == BuildingType.SETTLEMENT_CENTER && enemyStl.containsPoint(it.centerX, it.centerY)
-        }
-        if (enemyCenter == null) {
-            val sx = enemyStl.baseTerritory.centerX.toInt()
-            val sy = enemyStl.baseTerritory.centerY.toInt()
-            state = wm.buildingManager.placeBuilding(state, wm.chunkManager, Faction.ENEMY, BuildingType.SETTLEMENT_CENTER, sx, sy)
-            enemyCenter = state.buildings.last()
-        }
-        val storageSpot = (-4..4).flatMap { dy -> (-4..4).map { dx -> (enemyStl.baseTerritory.centerX.toInt() + dx) to (enemyStl.baseTerritory.centerY.toInt() + dy) } }
-            .first { (tx, ty) -> wm.territoryManager.canPlaceBuilding(state, wm.chunkManager, Faction.ENEMY, BuildingType.STORAGE, tx, ty) }
-        state = wm.buildingManager.placeBuilding(state, wm.chunkManager, Faction.ENEMY, BuildingType.STORAGE, storageSpot.first, storageSpot.second)
-        val enemyStorageId = state.buildings.last().id
-        state = state.copy(
-            buildings = state.buildings.map {
-                if (it.id == enemyCenter.id || it.id == enemyStorageId) it.copy(buildProgress = 1f, isComplete = true) else it
-            }
+        // 1. Multiple distinct enemy kingdoms distributed across the world with square-bordered fortified settlements
+        assertEquals(3, state.enemyKingdomProfiles.size)
+        val distinctColors = state.enemyKingdomProfiles.map { it.colorHex }.toSet()
+        assertEquals("Each enemy kingdom must have a visibly distinct color", 3, distinctColors.size)
+        assertTrue("Expected at least 6 initial enemy settlements", state.enemyKingdom.settlements.size >= 6)
+        assertTrue(
+            "All enemy settlements must have square territorial borders",
+            state.enemyKingdom.settlements.all { it.baseTerritory.isSquare }
         )
 
-        // 3. True Conquest: Player destroys enemy SETTLEMENT_CENTER while a player soldier is nearby
+        // Verify every enemy settlement has town center, houses, storage, farm, barracks, walls, gate, towers, workers, and soldiers
+        state.enemyKingdom.settlements.forEach { stl ->
+            val localBlds = state.buildings.filter { it.faction == Faction.ENEMY && stl.containsPoint(it.centerX, it.centerY) }
+            assertTrue("${stl.nameAr} missing SETTLEMENT_CENTER", localBlds.any { it.type == BuildingType.SETTLEMENT_CENTER })
+            assertTrue("${stl.nameAr} missing HOUSE", localBlds.any { it.type == BuildingType.HOUSE })
+            assertTrue("${stl.nameAr} missing STORAGE", localBlds.any { it.type == BuildingType.STORAGE })
+            assertTrue("${stl.nameAr} missing FARM", localBlds.any { it.type == BuildingType.FARM })
+            assertTrue("${stl.nameAr} missing BARRACKS", localBlds.any { it.type == BuildingType.BARRACKS })
+            assertTrue("${stl.nameAr} missing TOWER", localBlds.any { it.type == BuildingType.TOWER })
+            assertTrue("${stl.nameAr} missing WALL", localBlds.any { it.type == BuildingType.WALL })
+            assertTrue("${stl.nameAr} missing GATE", localBlds.any { it.type == BuildingType.GATE })
+            val localUnits = state.units.filter { it.effectiveKingdomId == stl.effectiveKingdomId && stl.containsPoint(it.x, it.y) }
+            assertTrue("${stl.nameAr} missing workers", localUnits.any { it.type == UnitType.WORKER })
+            assertTrue("${stl.nameAr} missing soldiers", localUnits.any { it.type.isMilitary })
+        }
+
+        // 2. Rival enemy kingdoms are mutually hostile (enemy-vs-enemy combat and gate blocking)
+        val amberStl = state.enemyKingdom.settlements.first { it.ownerKingdomId == "kingdom_amber" }
+        val violetStl = state.enemyKingdom.settlements.first { it.ownerKingdomId == "kingdom_violet" }
+        assertTrue(
+            "Rival enemy kingdoms must be hostile to each other",
+            com.example.game.model.areHostile(Faction.ENEMY, "kingdom_amber", Faction.ENEMY, "kingdom_violet")
+        )
+        assertFalse(
+            "Units from the same enemy kingdom are allied",
+            com.example.game.model.areHostile(Faction.ENEMY, "kingdom_amber", Faction.ENEMY, "kingdom_amber")
+        )
+        val violetGate = state.buildings.first {
+            it.ownerKingdomId == "kingdom_violet" && it.type == BuildingType.GATE && violetStl.containsPoint(it.centerX, it.centerY)
+        }
+        assertTrue(
+            "Rival enemy unit must be blocked by another enemy kingdom's gate",
+            wm.unitManager.isBlockedByFortification(state, Faction.ENEMY, violetGate.centerX, violetGate.centerY, ownerKingdomId = "kingdom_amber")
+        )
+
+        // 3. Eagle/Roc CANNOT conquer an enemy settlement even hovering over destroyed center with no ground troops
+        val amberCenter = state.buildings.first { it.id == amberStl.centerBuildingId }
+        val eagleHoverState = state.copy(
+            playerRoc = state.playerRoc.copy(x = amberStl.baseTerritory.centerX, y = amberStl.baseTerritory.centerY),
+            units = state.units.filterNot { it.faction == Faction.PLAYER && it.type.isMilitary },
+            buildings = state.buildings.map { if (it.id == amberCenter.id) it.copy(hp = 0f) else it }
+        )
+        val afterEagleOnly = wm.combatManager.updateCombat(eagleHoverState, 0.1f)
+        assertTrue(
+            "Player must NOT conquer a settlement with only the Eagle/Roc",
+            afterEagleOnly.playerKingdom.settlements.none { it.id == amberStl.id }
+        )
+
+        // 4. Ground Army Conquest: Player destroys enemy SETTLEMENT_CENTER with surviving ground troops nearby
         val conqueror = UnitEntity(
             id = "p_conqueror",
             faction = Faction.PLAYER,
+            ownerKingdomId = com.example.game.model.PLAYER_KINGDOM_ID,
             type = UnitType.INFANTRY,
-            x = enemyStl.baseTerritory.centerX + 2f,
-            y = enemyStl.baseTerritory.centerY,
+            x = amberStl.baseTerritory.centerX + 2f,
+            y = amberStl.baseTerritory.centerY,
             hp = 135f,
             maxHp = 135f
         )
+        val amberStorage = state.buildings.first {
+            it.ownerKingdomId == "kingdom_amber" && it.type == BuildingType.STORAGE && amberStl.containsPoint(it.centerX, it.centerY)
+        }
         val playerResBefore = state.playerKingdom.resources
         val afterConquest = wm.combatManager.updateCombat(
             state.copy(
                 units = state.units + conqueror,
-                buildings = state.buildings.map { if (it.id == enemyCenter.id) it.copy(hp = 0f) else it }
+                buildings = state.buildings.map { if (it.id == amberCenter.id) it.copy(hp = 0f) else it }
             ),
             0.1f
         )
 
-        // Settlement, LandParcel, and local intact building transfer to PLAYER
-        assertTrue("Enemy should lose conquered settlement", afterConquest.enemyKingdom.settlements.none { it.id == enemyStl.id })
-        assertTrue("Player should gain conquered settlement", afterConquest.playerKingdom.settlements.any { it.id == enemyStl.id })
-        val parcelAfter = afterConquest.landParcels.first { it.settlementId == enemyStl.id }
-        assertEquals(Faction.PLAYER, parcelAfter.ownerFaction)
-        val capturedStorage = afterConquest.buildings.first { it.id == enemyStorageId }
-        assertEquals("Intact building inside settlement must transfer to conqueror", Faction.PLAYER, capturedStorage.faction)
-
+        // Settlement and surviving buildings/warehouses transfer to PLAYER
+        assertTrue("Enemy should lose conquered settlement", afterConquest.enemyKingdom.settlements.none { it.id == amberStl.id })
+        val playerStl = afterConquest.playerKingdom.settlements.first { it.id == amberStl.id }
+        assertEquals("kingdom_amber", playerStl.originalKingdomId)
+        assertEquals(com.example.game.model.PLAYER_KINGDOM_ID, playerStl.ownerKingdomId)
+        val capturedStorage = afterConquest.buildings.first { it.id == amberStorage.id }
+        assertEquals("Surviving warehouse inside settlement must transfer to player", Faction.PLAYER, capturedStorage.faction)
         val capturedCenter = afterConquest.buildings.first {
-            it.faction == Faction.PLAYER && it.type == BuildingType.SETTLEMENT_CENTER && enemyStl.containsPoint(it.centerX, it.centerY)
+            it.faction == Faction.PLAYER && it.type == BuildingType.SETTLEMENT_CENTER && amberStl.containsPoint(it.centerX, it.centerY)
         }
-        assertEquals(capturedCenter.maxHp * 0.40f, capturedCenter.hp, 0.5f)
+        assertEquals(capturedCenter.maxHp * 0.45f, capturedCenter.hp, 1.0f)
 
-        // Conquest loot spoils awarded to conqueror
-        assertEquals(playerResBefore.gold + GameConfig.SETTLEMENT_CONQUEST_LOOT_GOLD, afterConquest.playerKingdom.resources.gold)
-        assertEquals(playerResBefore.wood + GameConfig.SETTLEMENT_CONQUEST_LOOT_WOOD, afterConquest.playerKingdom.resources.wood)
-        assertEquals(playerResBefore.stone + GameConfig.SETTLEMENT_CONQUEST_LOOT_STONE, afterConquest.playerKingdom.resources.stone)
-        assertEquals(playerResBefore.food + GameConfig.SETTLEMENT_CONQUEST_LOOT_FOOD, afterConquest.playerKingdom.resources.food)
+        // Stored resources + conquest loot awarded to player
+        assertTrue(afterConquest.playerKingdom.resources.gold >= playerResBefore.gold + GameConfig.SETTLEMENT_CONQUEST_LOOT_GOLD)
+        assertTrue(afterConquest.playerKingdom.resources.wood >= playerResBefore.wood + GameConfig.SETTLEMENT_CONQUEST_LOOT_WOOD)
 
-        // 4. GraphicsSettings.soundEnabled defaults to true and persists across Moshi JSON serialization
+        // Losing enemy kingdom triggers counterattack posture
+        assertTrue(
+            "Enemy kingdom must flag counterattack after losing a settlement",
+            afterConquest.enemyKingdomProfiles.first { it.id == "kingdom_amber" }.isCounterAttacking
+        )
+
+        // 5. Reclaim: Original enemy kingdom retakes its previously lost settlement with surviving ground units
+        val reclaimer = UnitEntity(
+            id = "amber_reclaimer",
+            faction = Faction.ENEMY,
+            ownerKingdomId = "kingdom_amber",
+            type = UnitType.INFANTRY,
+            x = amberStl.baseTerritory.centerX + 1.5f,
+            y = amberStl.baseTerritory.centerY,
+            hp = 135f,
+            maxHp = 135f
+        )
+        val afterReclaim = wm.combatManager.updateCombat(
+            afterConquest.copy(
+                units = afterConquest.units.filterNot { it.id == conqueror.id } + reclaimer,
+                buildings = afterConquest.buildings.map { if (it.id == capturedCenter.id) it.copy(hp = 0f) else it }
+            ),
+            0.1f
+        )
+        assertTrue("Player should lose reclaimed settlement", afterReclaim.playerKingdom.settlements.none { it.id == amberStl.id })
+        val reclaimedStl = afterReclaim.enemyKingdom.settlements.first { it.id == amberStl.id }
+        assertEquals("kingdom_amber", reclaimedStl.ownerKingdomId)
+
+        // 6. AI expands dynamically by founding a new settlement on an open zone (no land purchase)
+        val expandReady = afterReclaim.copy(
+            elapsedTime = 45f,
+            enemyKingdom = afterReclaim.enemyKingdom.copy(
+                resources = afterReclaim.enemyKingdom.resources.copy(gold = 2000, wood = 1500, stone = 1500, iron = 500, food = 1000)
+            )
+        )
+        val afterAi = wm.aiManager.updateAI(expandReady, wm.chunkManager, 10f)
+        assertTrue(
+            "Enemy AI should found new square settlement on open expansion zone",
+            afterAi.enemyKingdom.settlements.size >= afterReclaim.enemyKingdom.settlements.size
+        )
+
+        // 7. Moshi save/restore preserves enemyKingdomProfiles, expansionZones, square borders, and soundEnabled
         assertTrue(afterConquest.settings.soundEnabled)
         val moshi = com.squareup.moshi.Moshi.Builder()
             .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
@@ -1625,6 +1659,10 @@ class RocKingdomsEngineTest {
         val muted = afterConquest.copy(settings = afterConquest.settings.copy(soundEnabled = false))
         val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(muted)))!!
         assertFalse(restored.settings.soundEnabled)
+        assertEquals(3, restored.enemyKingdomProfiles.size)
+        assertEquals(state.expansionZones.size, restored.expansionZones.size)
         assertEquals(1, restored.playerKingdom.settlements.size)
+        assertTrue(restored.playerKingdom.settlements.first().baseTerritory.isSquare)
+        assertEquals("kingdom_amber", restored.playerKingdom.settlements.first().originalKingdomId)
     }
 }

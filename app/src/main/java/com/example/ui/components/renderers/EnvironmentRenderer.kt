@@ -17,7 +17,7 @@ import com.example.game.model.Building
 import com.example.game.model.BuildingType
 import com.example.game.model.Faction
 import com.example.game.model.GameState
-import com.example.game.model.LandParcel
+import com.example.game.model.ExpansionZone
 import com.example.game.model.PeaceWarState
 import com.example.game.model.ResourceNode
 import com.example.game.model.ResourceType
@@ -188,85 +188,117 @@ fun DrawScope.drawClassicTerritory(
     toScreen: (Float, Float) -> Offset,
     tilePx: Float,
     time: Float,
-    isSettlement: Boolean = false
+    isSettlement: Boolean = false,
+    customColor: Color? = null,
+    customGlow: Color? = null
 ) {
     val c = toScreen(territory.centerX, territory.centerY)
     val r = territory.radius * tilePx
-    val baseColor = if (faction == Faction.PLAYER) LapisGlow else CrimsonGlow
+    val baseColor = customGlow ?: if (faction == Faction.PLAYER) LapisGlow else CrimsonGlow
+    val borderBase = customColor ?: if (faction == Faction.PLAYER) EmeraldPeace else baseColor
     val ringColor = when {
-        isSettlement -> if (state == PeaceWarState.WAR) CrimsonEnemy else AmberReturning
-        state == PeaceWarState.PEACE -> if (faction == Faction.PLAYER) EmeraldPeace else baseColor
+        isSettlement -> customColor ?: if (state == PeaceWarState.WAR) CrimsonEnemy else AmberReturning
+        state == PeaceWarState.PEACE -> if (faction == Faction.PLAYER) EmeraldPeace else borderBase
         state == PeaceWarState.RETURNING_TO_PEACE -> AmberReturning
         else -> CrimsonEnemy
     }
-    val pulse = if (state == PeaceWarState.WAR) 0.62f + sin(time * 5f) * 0.25f else 0.78f
+    val pulse = if (state == PeaceWarState.WAR) 0.68f + sin(time * 5f) * 0.22f else 0.85f
+    val strokeWidth = if (isSettlement) 3.4f else 3.8f
+    val dash = if (isSettlement) floatArrayOf(12f, 7f) else floatArrayOf(18f, 10f)
 
-    drawCircle(color = baseColor.copy(alpha = if (isSettlement) 0.09f else 0.06f), radius = r, center = c)
-    drawCircle(
-        color = ringColor.copy(alpha = pulse),
-        radius = r,
-        center = c,
-        style = Stroke(
-            width = if (isSettlement) 3.0f else 3.6f,
-            pathEffect = PathEffect.dashPathEffect(if (isSettlement) floatArrayOf(10f, 8f) else floatArrayOf(18f, 10f))
+    if (territory.isSquare) {
+        val topLeft = Offset(c.x - r, c.y - r)
+        val rectSize = Size(r * 2f, r * 2f)
+        drawRect(
+            color = baseColor.copy(alpha = if (isSettlement) 0.12f else 0.06f),
+            topLeft = topLeft,
+            size = rectSize
         )
-    )
+        drawRect(
+            color = ringColor.copy(alpha = pulse),
+            topLeft = topLeft,
+            size = rectSize,
+            style = Stroke(width = strokeWidth, pathEffect = PathEffect.dashPathEffect(dash))
+        )
+        // Corner bastion markers for crisp square territorial border readability
+        val cornerLen = (r * 0.14f).coerceIn(8f, 22f)
+        val corners = listOf(
+            Offset(c.x - r, c.y - r) to Pair(Offset(cornerLen, 0f), Offset(0f, cornerLen)),
+            Offset(c.x + r, c.y - r) to Pair(Offset(-cornerLen, 0f), Offset(0f, cornerLen)),
+            Offset(c.x - r, c.y + r) to Pair(Offset(cornerLen, 0f), Offset(0f, -cornerLen)),
+            Offset(c.x + r, c.y + r) to Pair(Offset(-cornerLen, 0f), Offset(0f, -cornerLen))
+        )
+        corners.forEach { (pt, dirs) ->
+            drawLine(ringColor, pt, pt + dirs.first, strokeWidth = strokeWidth + 1.2f)
+            drawLine(ringColor, pt, pt + dirs.second, strokeWidth = strokeWidth + 1.2f)
+        }
+    } else {
+        drawCircle(color = baseColor.copy(alpha = if (isSettlement) 0.09f else 0.06f), radius = r, center = c)
+        drawCircle(
+            color = ringColor.copy(alpha = pulse),
+            radius = r,
+            center = c,
+            style = Stroke(
+                width = strokeWidth,
+                pathEffect = PathEffect.dashPathEffect(dash)
+            )
+        )
+    }
 }
 
-fun DrawScope.drawPurchasableLandParcel(
-    parcel: LandParcel,
+fun DrawScope.drawExpansionZone(
+    zone: ExpansionZone,
     toScreen: (Float, Float) -> Offset,
     tilePx: Float,
-    highlightForPurchase: Boolean,
+    highlightForSettlement: Boolean,
     textMeasurer: TextMeasurer
 ) {
-    if (parcel.ownerFaction != null) return // Already owned — rendered via kingdom/settlement territory ring!
-    val c = toScreen(parcel.centerX, parcel.centerY)
-    val r = parcel.radius * tilePx
-    val zoneColor = when (parcel.zoneType) {
+    val c = toScreen(zone.centerX, zone.centerY)
+    val r = zone.radius * tilePx
+    val zoneColor = when (zone.zoneType) {
         ResourceZoneType.GOLD_RICH -> BrightGold
         ResourceZoneType.FOREST_RICH -> Color(0xFF66BB6A)
         ResourceZoneType.STONE_RICH -> Color(0xFFCFD8DC)
         ResourceZoneType.FERTILE_FARM -> Color(0xFFDCE775)
         ResourceZoneType.STANDARD -> Color(0xFFBDB39A)
     }
-
-    drawCircle(
-        color = zoneColor.copy(alpha = if (highlightForPurchase) 0.16f else 0.05f),
-        radius = r,
-        center = c
+    val topLeft = Offset(c.x - r, c.y - r)
+    val rectSize = Size(r * 2f, r * 2f)
+    drawRect(
+        color = zoneColor.copy(alpha = if (highlightForSettlement) 0.14f else 0.03f),
+        topLeft = topLeft,
+        size = rectSize
     )
-    drawCircle(
-        color = zoneColor.copy(alpha = if (highlightForPurchase) 0.92f else 0.45f),
-        radius = r,
-        center = c,
+    drawRect(
+        color = zoneColor.copy(alpha = if (highlightForSettlement) 0.85f else 0.28f),
+        topLeft = topLeft,
+        size = rectSize,
         style = Stroke(
-            width = if (highlightForPurchase) 3.8f else 2.0f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))
+            width = if (highlightForSettlement) 3.0f else 1.5f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))
         )
     )
-
-    if (highlightForPurchase || tilePx >= 26f) {
-        val label = "${parcel.zoneType.labelAr} • ${parcel.priceGold}"
-        val bx = c.x - 62f
-        val by = c.y - r * 0.25f
+    if (highlightForSettlement || tilePx >= 28f) {
+        val label = zone.zoneType.labelAr
+        val bx = c.x - 52f
+        val by = c.y - r * 0.22f
         drawRoundRect(
-            color = Color(0xDD1E1A14),
+            color = Color(0xCC1E1A14),
             topLeft = Offset(bx, by),
-            size = Size(124f, 24f),
-            cornerRadius = CornerRadius(12f, 12f)
+            size = Size(104f, 22f),
+            cornerRadius = CornerRadius(11f, 11f)
         )
         drawRoundRect(
-            color = zoneColor,
+            color = zoneColor.copy(alpha = 0.7f),
             topLeft = Offset(bx, by),
-            size = Size(124f, 24f),
-            cornerRadius = CornerRadius(12f, 12f),
-            style = Stroke(width = 1.4f)
+            size = Size(104f, 22f),
+            cornerRadius = CornerRadius(11f, 11f),
+            style = Stroke(width = 1.2f)
         )
         drawText(
             textMeasurer = textMeasurer,
             text = label,
-            topLeft = Offset(bx + 10f, by + 4f),
+            topLeft = Offset(bx + 10f, by + 3f),
             style = TextStyle(color = zoneColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         )
     }

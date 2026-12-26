@@ -33,11 +33,12 @@ class BuildingManager(
         faction: Faction,
         type: BuildingType,
         tileX: Int,
-        tileY: Int
+        tileY: Int,
+        ownerKingdomId: String = ""
     ): GameState {
         if (!territoryManager.canPlaceBuilding(state, chunks, faction, type, tileX, tileY)) {
             return if (faction == Faction.PLAYER) {
-                state.copy(statusMessageAr = "لا يمكن البناء هنا: يجب أن يكون داخل حدود المملكة وعلى أرض صالحة")
+                state.copy(statusMessageAr = "لا يمكن البناء هنا: يجب أن يكون داخل حدود المملكة أو في أرض محايدة صالحة لتأسيس مستوطنة")
             } else state
         }
         val def = GameConfig.BUILDING_DEFS[type] ?: return state
@@ -45,10 +46,12 @@ class BuildingManager(
             state.copy(statusMessageAr = "الموارد غير كافية لبناء ${type.labelAr}")
         } else state
 
+        val resolvedKingdomId = com.example.game.model.effectiveKingdomId(faction, ownerKingdomId)
         val id = "bld_${spent.nextEntitySeq}"
         val newBuilding = Building(
             id = id,
             faction = faction,
+            ownerKingdomId = resolvedKingdomId,
             type = type,
             tileX = tileX,
             tileY = tileY,
@@ -93,23 +96,54 @@ class BuildingManager(
             maxLife = 0.7f
         )
 
-        // Link newly placed Settlement Center to its owning Settlement if applicable
+        // Link newly placed Settlement Center to an existing centerless settlement OR found a brand-new square settlement!
+        var nextSeqOut = spent.nextEntitySeq + 2
         val updatedKingdom = if (type == BuildingType.SETTLEMENT_CENTER) {
             val k = spent.kingdom(faction)
-            val updatedSettlements = k.settlements.map { s ->
-                if (s.centerBuildingId == null && s.containsPoint(newBuilding.centerX, newBuilding.centerY)) {
-                    s.copy(centerBuildingId = id)
-                } else s
+            val existingMatch = k.settlements.firstOrNull {
+                it.centerBuildingId == null && it.containsPoint(newBuilding.centerX, newBuilding.centerY)
             }
-            k.copy(settlements = updatedSettlements)
+            if (existingMatch != null) {
+                k.copy(
+                    settlements = k.settlements.map { s ->
+                        if (s.id == existingMatch.id) s.copy(centerBuildingId = id) else s
+                    }
+                )
+            } else {
+                val stlNum = k.settlements.size + 1
+                val zoneMatch = spent.expansionZones.firstOrNull { it.contains(newBuilding.centerX, newBuilding.centerY) }
+                val newStl = com.example.game.model.Settlement(
+                    id = "stl_${resolvedKingdomId}_${nextSeqOut++}",
+                    nameAr = if (faction == Faction.PLAYER) {
+                        "مستوطنة #$stlNum" + (zoneMatch?.let { " (${it.zoneType.labelAr})" } ?: "")
+                    } else {
+                        val kName = spent.enemyProfile(resolvedKingdomId)?.nameAr ?: "مملكة معادية"
+                        "$kName #$stlNum"
+                    },
+                    faction = faction,
+                    ownerKingdomId = resolvedKingdomId,
+                    originalKingdomId = resolvedKingdomId,
+                    zoneType = zoneMatch?.zoneType ?: com.example.game.model.ResourceZoneType.STANDARD,
+                    centerBuildingId = id,
+                    baseTerritory = com.example.game.model.Territory(
+                        centerX = newBuilding.centerX,
+                        centerY = newBuilding.centerY,
+                        radius = GameConfig.SETTLEMENT_SQUARE_HALF_SIZE,
+                        isSquare = true
+                    )
+                )
+                k.copy(settlements = k.settlements + newStl)
+            }
         } else spent.kingdom(faction)
 
-        val msg = if (faction == Faction.PLAYER) "بدأ بناء ${type.labelAr}" else spent.statusMessageAr
+        val msg = if (faction == Faction.PLAYER) {
+            if (type == BuildingType.SETTLEMENT_CENTER) "تم تأسيس مستوطنة جديدة بحدود مربعة!" else "بدأ بناء ${type.labelAr}"
+        } else spent.statusMessageAr
         return spent.withKingdom(updatedKingdom).copy(
             buildings = spent.buildings + newBuilding,
             units = updatedUnits,
             effects = spent.effects + fx,
-            nextEntitySeq = spent.nextEntitySeq + 2,
+            nextEntitySeq = nextSeqOut,
             statusMessageAr = msg
         )
     }
@@ -308,6 +342,7 @@ class BuildingManager(
                         val baseUnit = UnitEntity(
                             id = newUnitId,
                             faction = b.faction,
+                            ownerKingdomId = b.effectiveKingdomId,
                             type = head.unitType,
                             x = sx,
                             y = sy,

@@ -18,32 +18,23 @@ object GameConfig {
     const val ACTIVE_CHUNK_RADIUS = 3
     const val TILE_PIXEL_SIZE = 44f
 
-    // Territory & Peace/War Rules
+    // Territory & Peace/War Rules (expansion occurs via founding & conquering settlements)
     const val INITIAL_TERRITORY_RADIUS = 12.5f
-    const val PURCHASED_TERRITORY_RADIUS = 8.5f
-    const val REMOTE_SETTLEMENT_RADIUS = 9.5f
-    const val SETTLEMENT_EXPANSION_RADIUS = 7.5f
-    val TERRITORY_EXPANSION_PRICES_GOLD = listOf(500, 1000, 2000, 4000, 8000)
-
-    // Configurable base prices for purchasable resource-rich land parcels
-    val LAND_PARCEL_BASE_PRICE_GOLD: Map<ResourceZoneType, Int> = mapOf(
-        ResourceZoneType.STANDARD to 350,
-        ResourceZoneType.FERTILE_FARM to 450,
-        ResourceZoneType.FOREST_RICH to 500,
-        ResourceZoneType.STONE_RICH to 550,
-        ResourceZoneType.GOLD_RICH to 750
-    )
+    const val SETTLEMENT_SQUARE_HALF_SIZE = 7.5f
+    const val REMOTE_SETTLEMENT_RADIUS = 7.5f
 
     // Passive Market trade income
     const val MARKET_GOLD_TICK_SEC = 10.0f
     const val MARKET_GOLD_PER_LEVEL = 12
 
-    // Settlement conquest spoils & multi-settlement AI cap
+    // Settlement conquest spoils & multi-kingdom AI caps
     const val SETTLEMENT_CONQUEST_LOOT_GOLD = 120
     const val SETTLEMENT_CONQUEST_LOOT_WOOD = 90
     const val SETTLEMENT_CONQUEST_LOOT_STONE = 70
     const val SETTLEMENT_CONQUEST_LOOT_FOOD = 60
     const val AI_MAX_SETTLEMENTS = 4
+    const val ENEMY_KINGDOM_AI_INTERVAL_SEC = 4.0f
+    const val ENEMY_KINGDOM_RAID_INTERVAL_SEC = 70f
     const val PEACE_COMBAT_COOLDOWN_SEC = 5.0f
     const val MIN_WAR_DURATION_SEC = 10.0f
     const val STORAGE_DESTRUCTION_LOSS_RATIO = 0.25f
@@ -90,11 +81,6 @@ object GameConfig {
 
     fun resourceSiteLevelDef(level: Int): ResourceSiteLevelDef =
         RESOURCE_SITE_LEVELS[(level - 1).coerceIn(0, RESOURCE_SITE_LEVELS.lastIndex)]
-
-    fun nextTerritoryPriceGold(purchasesCount: Int): Int {
-        val idx = purchasesCount.coerceIn(0, TERRITORY_EXPANSION_PRICES_GOLD.lastIndex)
-        return TERRITORY_EXPANSION_PRICES_GOLD[idx]
-    }
 
     // Starting Resources
     val INITIAL_PLAYER_RESOURCES = ResourceAmounts(

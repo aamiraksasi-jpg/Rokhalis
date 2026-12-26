@@ -379,8 +379,7 @@ class UnitManager(
         val step = speed * dt
 
         val alreadyInProtected = territoryManager.isInEnemyProtectedMainKingdom(state, u.faction, u.x, u.y)
-        val alreadyInFort = isBlockedByFortification(state, u.faction, u.x, u.y)
-
+        val alreadyInFort = isBlockedByFortification(state, u.faction, u.x, u.y, u.effectiveKingdomId)
         return if (dist <= step + 0.08f) {
             val nx = wp.x.coerceIn(0.6f, chunks.worldWidth - 0.6f)
             val ny = wp.y.coerceIn(0.6f, chunks.worldHeight - 0.6f)
@@ -394,7 +393,7 @@ class UnitManager(
                     attackMoveY = null
                 )
             }
-            if (!alreadyInFort && isBlockedByFortification(state, u.faction, nx, ny)) {
+            if (!alreadyInFort && isBlockedByFortification(state, u.faction, nx, ny, u.effectiveKingdomId)) {
                 return u.copy(
                     targetX = null,
                     targetY = null,
@@ -423,7 +422,7 @@ class UnitManager(
                     attackMoveY = null
                 )
             }
-            if (!alreadyInFort && isBlockedByFortification(state, u.faction, nx, ny)) {
+            if (!alreadyInFort && isBlockedByFortification(state, u.faction, nx, ny, u.effectiveKingdomId)) {
                 return u.copy(
                     targetX = null,
                     targetY = null,
@@ -440,15 +439,21 @@ class UnitManager(
     }
 
     /**
-     * Completed WALL blocks all ground units; completed GATE lets friendly units pass
-     * while blocking enemy units until destroyed.
+     * Completed WALL blocks all ground units; completed GATE lets friendly kingdom units pass
+     * while blocking hostile units (including rival enemy kingdoms) until destroyed.
      */
-    fun isBlockedByFortification(state: GameState, faction: Faction, x: Float, y: Float): Boolean {
+    fun isBlockedByFortification(
+        state: GameState,
+        faction: Faction,
+        x: Float,
+        y: Float,
+        ownerKingdomId: String = ""
+    ): Boolean {
         return state.buildings.any { b ->
             if (!b.isComplete || b.hp <= 0f) return@any false
             val blocksThisUnit = when (b.type) {
                 BuildingType.WALL -> true
-                BuildingType.GATE -> b.faction != faction
+                BuildingType.GATE -> com.example.game.model.areHostile(b.faction, b.ownerKingdomId, faction, ownerKingdomId)
                 else -> false
             }
             blocksThisUnit &&
@@ -486,9 +491,9 @@ class UnitManager(
                 val nx = (a.x + px).coerceIn(0.6f, worldW - 0.6f)
                 val ny = (a.y + py).coerceIn(0.6f, worldH - 0.6f)
                 val alreadyProtected = territoryManager.isInEnemyProtectedMainKingdom(state, a.faction, a.x, a.y)
-                val alreadyInFort = isBlockedByFortification(state, a.faction, a.x, a.y)
+                val alreadyInFort = isBlockedByFortification(state, a.faction, a.x, a.y, a.effectiveKingdomId)
                 val entersProtected = !alreadyProtected && territoryManager.isInEnemyProtectedMainKingdom(state, a.faction, nx, ny)
-                val entersFort = !alreadyInFort && isBlockedByFortification(state, a.faction, nx, ny)
+                val entersFort = !alreadyInFort && isBlockedByFortification(state, a.faction, nx, ny, a.effectiveKingdomId)
                 if (!entersProtected && !entersFort) {
                     units[i] = a.copy(x = nx, y = ny)
                 }

@@ -99,6 +99,7 @@ import com.example.ui.theme.CarvedStoneDark
 import com.example.ui.theme.CarvedStoneEdge
 import com.example.ui.theme.CarvedStoneMid
 import com.example.ui.theme.CrimsonEnemy
+import com.example.ui.theme.CrimsonGlow
 import com.example.ui.theme.EmeraldPeace
 import com.example.ui.theme.FogUnexplored
 import com.example.ui.theme.ForestBase
@@ -335,45 +336,92 @@ fun MinimapPanel(
                 }
             }
 
-            // Neutral purchasable resource lands on minimap
-            gameState.landParcels.forEach { p ->
-                if (p.ownerFaction == null) {
-                    val col = when (p.zoneType) {
+            // Neutral open expansion zones on minimap
+            gameState.expansionZones.forEach { z ->
+                val occupied = gameState.allSettlements().any { it.containsPoint(z.centerX, z.centerY) }
+                if (!occupied) {
+                    val col = when (z.zoneType) {
                         com.example.game.model.ResourceZoneType.GOLD_RICH -> BrightGold
                         com.example.game.model.ResourceZoneType.FOREST_RICH -> EmeraldPeace
                         com.example.game.model.ResourceZoneType.STONE_RICH -> Color(0xFFCFD8DC)
                         com.example.game.model.ResourceZoneType.FERTILE_FARM -> Color(0xFFDCE775)
                         com.example.game.model.ResourceZoneType.STANDARD -> Color(0xFFBDB39A)
                     }
-                    drawCircle(
-                        col.copy(alpha = 0.72f),
-                        radius = (p.radius * sx * 0.45f).coerceAtLeast(2.2f),
-                        center = Offset(p.centerX * sx, p.centerY * sy)
+                    val r = (z.radius * sx * 0.45f).coerceAtLeast(2.2f)
+                    drawRect(
+                        col.copy(alpha = 0.50f),
+                        topLeft = Offset(z.centerX * sx - r, z.centerY * sy - r),
+                        size = Size(r * 2f, r * 2f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1f)
                     )
                 }
             }
 
-            // All kingdom territories (including purchased expansions & settlements)
-            gameState.playerKingdom.allTerritories().forEach { t ->
-                drawCircle(
-                    LapisPlayer.copy(alpha = 0.35f),
-                    radius = t.radius * sx,
-                    center = Offset(t.centerX * sx, t.centerY * sy)
-                )
-            }
-            gameState.enemyKingdom.allTerritories().forEach { t ->
-                drawCircle(
-                    CrimsonEnemy.copy(alpha = 0.35f),
-                    radius = t.radius * sx,
-                    center = Offset(t.centerX * sx, t.centerY * sy)
-                )
+            // Player main kingdom & square-bordered settlements
+            drawCircle(
+                LapisPlayer.copy(alpha = 0.35f),
+                radius = gameState.playerKingdom.territory.radius * sx,
+                center = Offset(gameState.playerKingdom.territory.centerX * sx, gameState.playerKingdom.territory.centerY * sy)
+            )
+            gameState.playerKingdom.settlements.forEach { s ->
+                s.allTerritories().forEach { t ->
+                    if (t.isSquare) {
+                        drawRect(
+                            LapisPlayer.copy(alpha = 0.38f),
+                            topLeft = Offset((t.centerX - t.radius) * sx, (t.centerY - t.radius) * sy),
+                            size = Size(t.radius * 2f * sx, t.radius * 2f * sy)
+                        )
+                        drawRect(
+                            LapisGlow.copy(alpha = 0.85f),
+                            topLeft = Offset((t.centerX - t.radius) * sx, (t.centerY - t.radius) * sy),
+                            size = Size(t.radius * 2f * sx, t.radius * 2f * sy),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f)
+                        )
+                    } else {
+                        drawCircle(LapisPlayer.copy(alpha = 0.35f), radius = t.radius * sx, center = Offset(t.centerX * sx, t.centerY * sy))
+                    }
+                }
             }
 
-            // Buildings
+            // Enemy main kingdom & distinctly colored square-bordered settlements
+            drawCircle(
+                CrimsonEnemy.copy(alpha = 0.35f),
+                radius = gameState.enemyKingdom.territory.radius * sx,
+                center = Offset(gameState.enemyKingdom.territory.centerX * sx, gameState.enemyKingdom.territory.centerY * sy)
+            )
+            gameState.enemyKingdom.settlements.forEach { s ->
+                val profile = gameState.enemyProfile(s.ownerKingdomId)
+                val kCol = profile?.let { Color(it.colorHex) } ?: CrimsonEnemy
+                val kGlow = profile?.let { Color(it.glowColorHex) } ?: CrimsonGlow
+                s.allTerritories().forEach { t ->
+                    if (t.isSquare) {
+                        drawRect(
+                            kCol.copy(alpha = 0.42f),
+                            topLeft = Offset((t.centerX - t.radius) * sx, (t.centerY - t.radius) * sy),
+                            size = Size(t.radius * 2f * sx, t.radius * 2f * sy)
+                        )
+                        drawRect(
+                            kGlow.copy(alpha = 0.9f),
+                            topLeft = Offset((t.centerX - t.radius) * sx, (t.centerY - t.radius) * sy),
+                            size = Size(t.radius * 2f * sx, t.radius * 2f * sy),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f)
+                        )
+                    } else {
+                        drawCircle(kCol.copy(alpha = 0.38f), radius = t.radius * sx, center = Offset(t.centerX * sx, t.centerY * sy))
+                    }
+                }
+            }
+
+            // Buildings colored by owning kingdom
             gameState.buildings.forEach { b ->
                 if (b.faction == Faction.PLAYER || chunkManager.getFog(b.centerX.toInt(), b.centerY.toInt()) != FogState.UNEXPLORED) {
+                    val col = if (b.faction == Faction.PLAYER) {
+                        LapisGlow
+                    } else {
+                        gameState.enemyProfile(b.ownerKingdomId)?.let { Color(it.colorHex) } ?: CrimsonEnemy
+                    }
                     drawRect(
-                        if (b.faction == Faction.PLAYER) LapisGlow else CrimsonEnemy,
+                        col,
                         Offset(b.tileX * sx, b.tileY * sy),
                         Size((b.sizeTiles * sx).coerceAtLeast(3f), (b.sizeTiles * sy).coerceAtLeast(3f))
                     )
@@ -446,11 +494,9 @@ fun IdleWorkersButton(
 
 @Composable
 fun BottomCommandBar(
-    nextLandPriceGold: Int,
     onOpenBuild: () -> Unit,
     onPlantTree: () -> Unit = {},
-    onBuyTerritory: () -> Unit,
-    onBuyRemoteLand: () -> Unit = {},
+    onOpenSettlements: () -> Unit = {},
     onOpenResearch: () -> Unit,
     onOpenRoc: () -> Unit,
     onSelectAllMilitary: () -> Unit,
@@ -474,8 +520,7 @@ fun BottomCommandBar(
         ) {
             CmdChip("بناء", Icons.Default.Build, RoyalGold, "cmd_build_btn", onOpenBuild)
             CmdChip("غرس شجر", Icons.Default.Park, EmeraldPeace, "cmd_plant_tree_btn", onPlantTree)
-            CmdChip("توسيع ($nextLandPriceGold)", Icons.Default.Map, BrightGold, "cmd_buy_territory_btn", onBuyTerritory)
-            CmdChip("استيطان", Icons.Default.Flag, SkyRocGlow, "cmd_remote_land_btn", onBuyRemoteLand)
+            CmdChip("المستوطنات", Icons.Default.Flag, BrightGold, "cmd_settlements_btn", onOpenSettlements)
             CmdChip("أبحاث", Icons.Default.Science, LapisGlow, "cmd_research_btn", onOpenResearch)
             CmdChip("الرخ", Icons.Default.FlightTakeoff, SkyRocGlow, "cmd_roc_btn") {
                 onFocusRoc()
@@ -527,18 +572,21 @@ fun BuildingSelectionCard(
     onOpenRocPanel: () -> Unit,
     onSetRallyPoint: () -> Unit = {},
     onClearRallyPoint: () -> Unit = {},
-    onExpandSettlement: (String) -> Unit = {},
+    onInvadeSettlement: (String) -> Unit = {},
     onClose: () -> Unit
 ) {
     val def = GameConfig.BUILDING_DEFS[building.type]
     val maxLevel = if (building.type == BuildingType.STORAGE) 5 else 3
+    val isEnemy = building.faction == Faction.ENEMY
+    val enemyProfile = if (isEnemy) gameState.enemyProfile(building.ownerKingdomId) else null
     val owningSettlement = if (building.type == BuildingType.SETTLEMENT_CENTER) {
-        gameState.playerKingdom.settlements.find { it.centerBuildingId == building.id || it.containsPoint(building.centerX, building.centerY) }
+        gameState.allSettlements().find { it.centerBuildingId == building.id || it.containsPoint(building.centerX, building.centerY) }
     } else null
+    val accentBorder = if (isEnemy && enemyProfile != null) Color(enemyProfile.colorHex) else BronzeBevel
     Surface(
         color = CarvedStoneDark.copy(alpha = 0.96f),
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.8.dp, BronzeBevel),
+        border = BorderStroke(1.8.dp, accentBorder),
         modifier = Modifier
             .widthIn(max = 335.dp)
             .padding(6.dp)
@@ -562,12 +610,19 @@ fun BuildingSelectionCard(
                 ) {
                     BuildingPortrait(building = building, size = 50.dp)
                     Column {
-                        Text("${building.type.labelAr} (م${building.level}/$maxLevel)", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                        Text(
+                            "${building.type.labelAr} (م${building.level}/$maxLevel)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isEnemy && enemyProfile != null) Color(enemyProfile.glowColorHex) else BrightGold
+                        )
+                        if (isEnemy && enemyProfile != null) {
+                            Text(enemyProfile.nameAr, style = MaterialTheme.typography.labelSmall, color = Color(enemyProfile.glowColorHex))
+                        }
                         Text("الصحة: ${building.hp.toInt()}/${building.maxHp.toInt()}", style = MaterialTheme.typography.labelSmall, color = MutedSand)
                         LinearProgressIndicator(
                             progress = { (building.hp / building.maxHp).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                            color = EmeraldPeace,
+                            color = if (isEnemy) CrimsonEnemy else EmeraldPeace,
                             trackColor = WalnutWoodDark
                         )
                     }
@@ -577,29 +632,60 @@ fun BuildingSelectionCard(
                 }
             }
 
-            if (!building.isComplete) {
-                Text("قيد الإنشاء: ${(building.buildProgress * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium, color = SkyRocGlow)
-                LinearProgressIndicator(progress = { building.buildProgress }, modifier = Modifier.fillMaxWidth(), color = RoyalGold)
-            } else {
-                // Settlement Center expansion action & protection notice
-                if (building.type == BuildingType.SETTLEMENT_CENTER && owningSettlement != null) {
-                    val nextPrice = GameConfig.nextTerritoryPriceGold(owningSettlement.purchasesCount)
-                    Surface(color = WalnutWoodMid, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (isEnemy) {
+                Surface(color = WalnutWoodMid, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (owningSettlement != null) {
                             Text(owningSettlement.nameAr, style = MaterialTheme.typography.labelLarge, color = BrightGold)
+                            val sr = owningSettlement.storedResources
                             Text(
-                                "مستوطنة غير محمية بالسلام — احمِها بالأسوار والبوابات والأبراج والجنود",
+                                "موارد محفوظة: غذاء ${sr.food} • خشب ${sr.wood} • حجر ${sr.stone} • ذهب ${sr.gold}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSand
+                            )
+                            Text(
+                                "دمّر المدافعين ومركز المستوطنة بجيشك البري لاحتلالها والاحتفاظ بمبانيها ومواردها. الصقر للاستكشاف فقط!",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AmberReturning
                             )
                             Button(
-                                onClick = { onExpandSettlement(owningSettlement.id) },
-                                colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = ObsidianSolid),
-                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("expand_settlement_btn")
+                                onClick = { onInvadeSettlement(owningSettlement.id) },
+                                colors = ButtonDefaults.buttonColors(containerColor = CrimsonEnemy, contentColor = ParchmentText),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("invade_settlement_btn")
                             ) {
-                                Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("توسيع حدود المستوطنة ($nextPrice ذهب)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("إرسال الجيش للغزو", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Text(
+                                "مبنى تابع لـ ${enemyProfile?.nameAr ?: "مملكة معادية"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberReturning
+                            )
+                        }
+                    }
+                }
+            } else if (!building.isComplete) {
+                Text("قيد الإنشاء: ${(building.buildProgress * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium, color = SkyRocGlow)
+                LinearProgressIndicator(progress = { building.buildProgress }, modifier = Modifier.fillMaxWidth(), color = RoyalGold)
+            } else {
+                // Settlement Center status & repair hint (no land purchasing)
+                if (building.type == BuildingType.SETTLEMENT_CENTER && owningSettlement != null) {
+                    Surface(color = WalnutWoodMid, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(owningSettlement.nameAr, style = MaterialTheme.typography.labelLarge, color = BrightGold)
+                            Text(
+                                "مستوطنة ذات حدود مربعة غير محمية بالسلام — حصّنها بالأسوار والبوابات والأبراج والجنود",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberReturning
+                            )
+                            if (building.hp < building.maxHp) {
+                                Text(
+                                    "متضرر: يمكنك إرسال العمال لإصلاح هذا المركز وتطوير المستوطنة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldPeace
+                                )
                             }
                         }
                     }
@@ -903,7 +989,7 @@ fun ResourceSiteInfoCard(
                         )
                     }
                     if (!insideOwnedTerritory) {
-                        Text("خارج حدود مملكتك — اشترِ الأرض المجاورة للترقية", style = MaterialTheme.typography.labelSmall, color = AmberReturning)
+                        Text("خارج حدود مملكتك — أسّس مستوطنة أو افتح المنطقة المجاورة للترقية", style = MaterialTheme.typography.labelSmall, color = AmberReturning)
                     }
                 }
             }
@@ -1271,8 +1357,6 @@ fun CommandModeBanner(mode: CommandMode, onCancel: () -> Unit) {
         CommandMode.ORDER_ATTACK_MOVE -> "انقر على موقع للتحرك والاشتباك في الطريق"
         CommandMode.ORDER_GROUP_ATTACK -> "انقر على عدو أو مبنى معادٍ لهجوم جماعي مركّز"
         CommandMode.ORDER_GUARD_LOCATION -> "انقر على موقع على الخريطة لحراسته والدفاع عنه"
-        CommandMode.BUY_TERRITORY -> "انقر على قطعة أرض ذهبية ملاصقة لشرائها وتوسيع الحدود"
-        CommandMode.BUY_REMOTE_LAND -> "انقر على أرض موارد محايدة على الخريطة لشرائها وتأسيس مستوطنة خارجية"
         CommandMode.SET_RALLY_POINT -> "انقر على الخريطة لوضع راية التجمع (غابة، منجم، مزرعة، أو أرض خالية)"
         CommandMode.PLANT_TREE -> "انقر داخل حدود مملكتك لغرس الأشجار (${GameConfig.TREE_PLANT_COST.food} غذاء • ${GameConfig.TREE_PLANT_COST.gold} ذهب لكل شجرة)"
         CommandMode.NORMAL -> return
@@ -1286,6 +1370,156 @@ fun CommandModeBanner(mode: CommandMode, onCancel: () -> Unit) {
             Text(label, style = MaterialTheme.typography.labelLarge, color = ParchmentText)
             Surface(onClick = onCancel, color = ObsidianSolid, shape = CircleShape) {
                 Text("إلغاء", style = MaterialTheme.typography.labelSmall, color = BrightGold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun SettlementsOverviewPanel(
+    gameState: GameState,
+    onFocusSettlement: (Float, Float) -> Unit,
+    onInvadeSettlement: (String) -> Unit,
+    onFoundNewSettlement: () -> Unit,
+    onClose: () -> Unit
+) {
+    val playerSettlements = gameState.playerKingdom.settlements
+    val playerBuildings = gameState.buildings.count { it.faction == Faction.PLAYER }
+    val playerWorkers = gameState.units.count { it.faction == Faction.PLAYER && it.type == UnitType.WORKER }
+    val playerArmy = gameState.units.count { it.faction == Faction.PLAYER && it.type.isMilitary }
+
+    Surface(
+        color = CarvedStoneDark.copy(alpha = 0.97f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(2.dp, BronzeBevel),
+        modifier = Modifier
+            .widthIn(max = 520.dp)
+            .fillMaxWidth(0.92f)
+            .padding(12.dp)
+            .testTag("settlements_overview_panel")
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(12.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("المستوطنات والممالك المعادية", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = ParchmentText)
+                }
+            }
+
+            // Player empire statistics summary
+            Surface(color = WalnutWoodDark, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, LapisPlayer), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("إمبراطوريتك (الأزرق)", style = MaterialTheme.typography.labelLarge, color = LapisGlow)
+                    Text(
+                        "المستوطنات: ${playerSettlements.size} • المباني: $playerBuildings • العمال: $playerWorkers • الجيش: $playerArmy",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ParchmentText
+                    )
+                    Button(
+                        onClick = onFoundNewSettlement,
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = ObsidianSolid),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("found_settlement_btn")
+                    ) {
+                        Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("تأسيس مستوطنة جديدة على أرض محايدة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (playerSettlements.isNotEmpty()) {
+                Text("مستوطناتك (${playerSettlements.size})", style = MaterialTheme.typography.labelLarge, color = EmeraldPeace)
+                playerSettlements.forEach { stl ->
+                    Surface(color = CarvedStoneMid, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(stl.nameAr, style = MaterialTheme.typography.labelLarge, color = BrightGold)
+                                Text(
+                                    if (stl.conqueredCount > 0) "محتلة ومضمومة لإمبراطوريتك" else "مستوطنة حدود مربعة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldPeace
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onFocusSettlement(stl.baseTerritory.centerX, stl.baseTerritory.centerY) },
+                                border = BorderStroke(1.dp, LapisGlow),
+                                modifier = Modifier.height(48.dp)
+                            ) { Text("تركيز", color = LapisGlow, style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                }
+            }
+
+            // Enemy kingdoms & their fortified square settlements
+            Text("الممالك المعادية (${gameState.enemyKingdomProfiles.size})", style = MaterialTheme.typography.labelLarge, color = CrimsonGlow)
+            gameState.enemyKingdomProfiles.forEach { profile ->
+                val kCol = Color(profile.colorHex)
+                val kGlow = Color(profile.glowColorHex)
+                val stls = gameState.enemyKingdom.settlements.filter { it.effectiveKingdomId == profile.id }
+                Surface(
+                    color = WalnutWoodDark.copy(alpha = 0.9f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.2.dp, kCol),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(color = kCol, shape = RoundedCornerShape(4.dp), modifier = Modifier.size(14.dp)) {}
+                                Text(profile.nameAr, style = MaterialTheme.typography.labelLarge, color = kGlow)
+                            }
+                            Text(
+                                if (profile.defeated) "مهزومة" else "مستوطنات: ${stls.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (profile.defeated) CrimsonEnemy else MutedSand
+                            )
+                        }
+                        stls.forEach { stl ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(stl.nameAr, style = MaterialTheme.typography.labelMedium, color = ParchmentText)
+                                    val defCount = gameState.units.count {
+                                        it.effectiveKingdomId == profile.id && it.type.isMilitary && stl.containsPoint(it.x, it.y)
+                                    }
+                                    Text("مدافعون: $defCount • ذهب: ${stl.storedResources.gold}", style = MaterialTheme.typography.labelSmall, color = MutedSand)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onFocusSettlement(stl.baseTerritory.centerX, stl.baseTerritory.centerY) },
+                                        border = BorderStroke(1.dp, kGlow),
+                                        modifier = Modifier.height(48.dp)
+                                    ) { Text("تركيز", color = kGlow, style = MaterialTheme.typography.labelSmall) }
+                                    Button(
+                                        onClick = { onInvadeSettlement(stl.id) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = CrimsonEnemy, contentColor = ParchmentText),
+                                        modifier = Modifier.height(48.dp).testTag("invade_${stl.id}_btn")
+                                    ) { Text("غزو", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

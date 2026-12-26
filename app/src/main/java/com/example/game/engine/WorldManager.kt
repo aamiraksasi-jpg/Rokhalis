@@ -56,18 +56,18 @@ class WorldManager {
         val (ex, ey) = generator.enemyHomeCenter()
 
         val baseNodes = generator.generateInitialResources(GameConfig.WORLD_WIDTH, GameConfig.WORLD_HEIGHT)
-        val (landParcels, parcelNodes) = generator.generatePurchasableLandParcels(
+        val (expansionZones, zoneNodes) = generator.generateExpansionZones(
             GameConfig.WORLD_WIDTH,
             GameConfig.WORLD_HEIGHT,
             baseNodes
         )
-        val nodes = baseNodes + parcelNodes
         var seq = 1
 
         val playerTCDef = GameConfig.BUILDING_DEFS[BuildingType.TOWN_CENTER]!!
         val playerTC = Building(
             id = "bld_${seq++}",
             faction = Faction.PLAYER,
+            ownerKingdomId = com.example.game.model.PLAYER_KINGDOM_ID,
             type = BuildingType.TOWN_CENTER,
             tileX = px.toInt() - 1,
             tileY = py.toInt() - 1,
@@ -81,6 +81,7 @@ class WorldManager {
         val enemyTC = Building(
             id = "bld_${seq++}",
             faction = Faction.ENEMY,
+            ownerKingdomId = com.example.game.model.MAIN_ENEMY_KINGDOM_ID,
             type = BuildingType.TOWN_CENTER,
             tileX = ex.toInt() - 1,
             tileY = ey.toInt() - 1,
@@ -101,6 +102,7 @@ class WorldManager {
                 UnitEntity(
                     id = "u_${seq++}",
                     faction = Faction.PLAYER,
+                    ownerKingdomId = com.example.game.model.PLAYER_KINGDOM_ID,
                     type = UnitType.WORKER,
                     x = px + ox,
                     y = py + oy,
@@ -114,6 +116,7 @@ class WorldManager {
             UnitEntity(
                 id = "u_${seq++}",
                 faction = Faction.PLAYER,
+                ownerKingdomId = com.example.game.model.PLAYER_KINGDOM_ID,
                 type = UnitType.INFANTRY,
                 x = px + 4.2f,
                 y = py,
@@ -128,6 +131,7 @@ class WorldManager {
                 UnitEntity(
                     id = "u_${seq++}",
                     faction = Faction.ENEMY,
+                    ownerKingdomId = com.example.game.model.MAIN_ENEMY_KINGDOM_ID,
                     type = UnitType.WORKER,
                     x = ex + ox,
                     y = ey + oy,
@@ -136,6 +140,20 @@ class WorldManager {
                 )
             )
         }
+
+        // Spawn 3 distinct enemy kingdoms with fortified square-bordered settlements
+        val enemyWorld = SettlementInitializer.createEnemyKingdomsAndSettlements(
+            chunks = chunkManager,
+            worldW = GameConfig.WORLD_WIDTH,
+            worldH = GameConfig.WORLD_HEIGHT,
+            existingNodes = baseNodes + zoneNodes,
+            startSeq = seq
+        )
+        seq = enemyWorld.nextSeq
+
+        val allNodes = enemyWorld.resourceNodes
+        val allBuildings = listOf(playerTC, enemyTC) + enemyWorld.buildings
+        val allUnits = initialUnits + enemyWorld.units
 
         val initialState = GameState(
             seed = seed,
@@ -153,13 +171,15 @@ class WorldManager {
                 faction = Faction.ENEMY,
                 resources = GameConfig.INITIAL_ENEMY_RESOURCES,
                 territory = Territory(ex + 0.5f, ey + 0.5f, GameConfig.INITIAL_TERRITORY_RADIUS),
+                settlements = enemyWorld.settlements,
                 peaceWarState = PeaceWarState.PEACE,
-                populationCap = 14
+                populationCap = 14 + enemyWorld.settlements.size * 12
             ),
-            buildings = listOf(playerTC, enemyTC),
-            units = initialUnits,
-            resourceNodes = nodes,
-            landParcels = landParcels,
+            enemyKingdomProfiles = enemyWorld.profiles,
+            expansionZones = expansionZones,
+            buildings = allBuildings,
+            units = allUnits,
+            resourceNodes = allNodes,
             playerRoc = RocState(faction = Faction.PLAYER, x = px + 0.5f, y = py - 2.0f),
             enemyRoc = RocState(faction = Faction.ENEMY, x = ex + 0.5f, y = ey - 2.0f),
             aiState = AIState(
@@ -167,7 +187,7 @@ class WorldManager {
                 nextAttackAt = GameConfig.AI_DIFFICULTY[difficulty]?.attackIntervalSec ?: 125f
             ),
             nextEntitySeq = seq,
-            statusMessageAr = "مملكتك تحت حماية السلام. اجمع الموارد وابنِ مزرعة وثكنة وعش الرخ!"
+            statusMessageAr = "مملكتك تحت حماية السلام. وسّع نفوذك ببناء مستوطنات جديدة أو غزو مستوطنات الممالك المعادية!"
         )
 
         // Ensure chunks around both kingdoms & initial fog are loaded
@@ -227,14 +247,35 @@ class WorldManager {
     fun plantPlayerTree(state: GameState, tx: Int, ty: Int): GameState =
         resourceManager.plantTree(state, chunkManager, Faction.PLAYER, tx, ty)
 
-    fun purchasePlayerTerritory(state: GameState, centerX: Float, centerY: Float): GameState =
-        territoryManager.purchaseTerritory(state, resourceManager, Faction.PLAYER, centerX, centerY)
-
-    fun purchaseRemoteParcel(state: GameState, parcelId: String): GameState =
-        territoryManager.purchaseRemoteParcel(state, resourceManager, Faction.PLAYER, parcelId)
-
-    fun expandPlayerSettlement(state: GameState, settlementId: String, centerX: Float, centerY: Float): GameState =
-        territoryManager.expandSettlement(state, resourceManager, Faction.PLAYER, settlementId, centerX, centerY)
+    fun orderInvadeSettlement(
+        state: GameState,
+        unitIds: Set<String>,
+        settlementId: String
+    ): GameState {
+        val settlement = state.enemyKingdom.settlements.find { it.id == settlementId }
+            ?: return state.copy(statusMessageAr = "تعذر العثور على المستوطنة المعادية")
+        val targetId = settlement.centerBuildingId
+            ?: state.buildings.firstOrNull {
+                it.faction == Faction.ENEMY && settlement.containsPoint(it.centerX, it.centerY)
+            }?.id
+        val tx = settlement.baseTerritory.centerX
+        val ty = settlement.baseTerritory.centerY
+        val militaryIds = state.units.filter {
+            it.id in unitIds &&
+                it.faction == Faction.PLAYER &&
+                it.type.isMilitary &&
+                it.activity != com.example.game.model.UnitActivity.LOADED_IN_ROC
+        }.map { it.id }.toSet()
+        if (militaryIds.isEmpty()) {
+            return state.copy(statusMessageAr = "اختر جنودًا بريين لغزو المستوطنة — الصقر للاستكشاف فقط!")
+        }
+        val next = if (targetId != null) {
+            unitManager.issueAttackOrder(state, militaryIds, targetId, tx, ty)
+        } else {
+            unitManager.issueAttackMoveOrder(state, militaryIds, tx, ty)
+        }
+        return next.copy(statusMessageAr = "تم إرسال ${militaryIds.size} مقاتل لغزو ${settlement.nameAr}")
+    }
 
     fun setBuildingRallyPoint(state: GameState, buildingId: String, worldX: Float, worldY: Float): GameState =
         buildingManager.setRallyPoint(state, chunkManager, Faction.PLAYER, buildingId, worldX, worldY)

@@ -44,12 +44,14 @@ fun DrawScope.drawClassicBuilding(
     tilePx: Float,
     selected: Boolean,
     time: Float,
-    textMeasurer: TextMeasurer? = null
+    textMeasurer: TextMeasurer? = null,
+    customTeamColor: Color? = null,
+    customTeamGlow: Color? = null
 ) {
     val w = b.sizeTiles * tilePx
     val h = b.sizeTiles * tilePx
-    val teamColor = if (b.faction == Faction.PLAYER) LapisPlayer else CrimsonEnemy
-    val teamBright = if (b.faction == Faction.PLAYER) LapisGlow else CrimsonGlow
+    val teamColor = customTeamColor ?: if (b.faction == Faction.PLAYER) LapisPlayer else CrimsonEnemy
+    val teamBright = customTeamGlow ?: if (b.faction == Faction.PLAYER) LapisGlow else CrimsonGlow
     val alpha = if (b.isComplete) 1f else 0.72f
     val outline = Color(0xFF211A14).copy(alpha = alpha)
 
