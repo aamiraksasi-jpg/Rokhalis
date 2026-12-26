@@ -1,0 +1,24 @@
+name: Apply bigger map
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git checkout -b bigger-map
+          cd app/src/main/java/com/example
+          sed -i 's/WORLD_CHUNKS_X = 6 .*/WORLD_CHUNKS_X = 9/;s/WORLD_CHUNKS_Y = 5 .*/WORLD_CHUNKS_Y = 7/;s/TERRITORY_RADIUS = 12.5f/TERRITORY_RADIUS = 16f/' game/config/GameConfig.kt
+          sed -i 's/coerceAtMost(24f)/coerceAtMost(30f)/' game/engine/TerritoryManager.kt
+          sed -i 's/CenterX = 46f/CenterX = worldW * 0.48f/;s/CenterY = 13f/CenterY = worldH * 0.16f/;s/CenterY = 67f/CenterY = worldH * 0.84f/;s/36, 13, Res/54, 18, Res/;s/56, 13, Res/84, 18, Res/;s/76, 14, Res/114, 20, Res/;s/76, 66, Res/114, 92, Res/;s/56, 67, Res/84, 94, Res/;s/36, 67, Res/54, 94, Res/' game/engine/SettlementInitializer.kt
+          sed -i 's/48f to 33f/72f to 46f/;s/48f to 48f/72f to 67f/;s/15f to 15f/22f to 21f/;s/15f to 65f/22f to 91f/;s/0 until 48)/0 until 100)/' game/engine/TerrainGenerator.kt
+          sed -i 's/maxNodes: Int = 260/maxNodes: Int = 600/' game/engine/PathfindingManager.kt
+          sed -i 's/\(-> draw[A-Za-z]*(topLeft, w, h, \)b\.level/\11/' ui/components/renderers/BuildingRenderer.kt
+          sed -i 's/6B9949/6F8A3E/;s/628E43/6A853B/;s/5C853F/678239/;s/689347/6D883D/' ui/components/renderers/EnvironmentRenderer.kt
+          sed -i 's/coerceIn(0.55f, 2.2f)/coerceIn(0.4f, 2.2f)/' ui/GameViewModel.kt
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git commit -am "Bigger map"
+          git push -u origin bigger-map
