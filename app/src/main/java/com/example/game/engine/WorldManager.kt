@@ -35,7 +35,8 @@ class WorldManager {
         agricultureManager = agricultureManager,
         deploymentManager = deploymentManager,
         researchManager = researchManager,
-        peaceWarManager = peaceWarManager
+        peaceWarManager = peaceWarManager,
+        territoryManager = territoryManager
     )
 
     var chunkManager: ChunkManager = ChunkManager(

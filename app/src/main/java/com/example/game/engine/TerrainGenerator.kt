@@ -209,27 +209,31 @@ class TerrainGenerator(private val seed: Long) {
         val radius = GameConfig.REMOTE_SETTLEMENT_RADIUS
 
         val templates = listOf(
-            // Mid-north & mid-south strategic valleys
-            com.example.game.model.ResourceZoneType.GOLD_RICH to (0.50f to 0.24f),
-            com.example.game.model.ResourceZoneType.STONE_RICH to (0.50f to 0.76f),
-            com.example.game.model.ResourceZoneType.FERTILE_FARM to (0.48f to 0.50f),
-            // Player-side expansion zones (distant enough to be remote settlements)
-            com.example.game.model.ResourceZoneType.FOREST_RICH to (0.28f to 0.20f),
-            com.example.game.model.ResourceZoneType.GOLD_RICH to (0.26f to 0.80f),
-            com.example.game.model.ResourceZoneType.STANDARD to (0.35f to 0.34f),
-            com.example.game.model.ResourceZoneType.FERTILE_FARM to (0.34f to 0.66f),
-            // Enemy-side expansion zones (contestable during war)
-            com.example.game.model.ResourceZoneType.FOREST_RICH to (0.72f to 0.80f),
-            com.example.game.model.ResourceZoneType.STONE_RICH to (0.74f to 0.20f),
-            com.example.game.model.ResourceZoneType.STANDARD to (0.65f to 0.66f)
+            // Central contested war-for-resources valleys (4)
+            com.example.game.model.ResourceZoneType.GOLD_RICH to (0.50f to 0.16f),
+            com.example.game.model.ResourceZoneType.FERTILE_FARM to (0.50f to 0.39f),
+            com.example.game.model.ResourceZoneType.GOLD_RICH to (0.50f to 0.61f),
+            com.example.game.model.ResourceZoneType.STONE_RICH to (0.50f to 0.84f),
+            // Player-side expansion zones (5)
+            com.example.game.model.ResourceZoneType.STONE_RICH to (0.13f to 0.16f),
+            com.example.game.model.ResourceZoneType.FOREST_RICH to (0.31f to 0.16f),
+            com.example.game.model.ResourceZoneType.STANDARD to (0.34f to 0.35f),
+            com.example.game.model.ResourceZoneType.FERTILE_FARM to (0.34f to 0.65f),
+            com.example.game.model.ResourceZoneType.GOLD_RICH to (0.13f to 0.84f),
+            // Enemy-side expansion zones (5, symmetric and contestable during war)
+            com.example.game.model.ResourceZoneType.STONE_RICH to (0.87f to 0.16f),
+            com.example.game.model.ResourceZoneType.FOREST_RICH to (0.69f to 0.16f),
+            com.example.game.model.ResourceZoneType.STANDARD to (0.66f to 0.35f),
+            com.example.game.model.ResourceZoneType.FERTILE_FARM to (0.66f to 0.65f),
+            com.example.game.model.ResourceZoneType.GOLD_RICH to (0.87f to 0.84f)
         )
 
         templates.forEach { (zone, frac) ->
-            val cx = (worldW * frac.first + rng.nextInt(-2, 3)).coerceIn(radius + 3f, worldW - radius - 3f)
-            val cy = (worldH * frac.second + rng.nextInt(-2, 3)).coerceIn(radius + 3f, worldH - radius - 3f)
+            val cx = (worldW * frac.first + rng.nextInt(-1, 2)).coerceIn(radius + 3f, worldW - radius - 3f)
+            val cy = (worldH * frac.second + rng.nextInt(-1, 2)).coerceIn(radius + 3f, worldH - radius - 3f)
             if (hypot(cx - px, cy - py) < GameConfig.INITIAL_TERRITORY_RADIUS + radius * 0.55f) return@forEach
             if (hypot(cx - ex, cy - ey) < GameConfig.INITIAL_TERRITORY_RADIUS + radius * 0.55f) return@forEach
-            if (parcels.any { hypot(it.centerX - cx, it.centerY - cy) < radius * 1.45f }) return@forEach
+            if (parcels.any { hypot(it.centerX - cx, it.centerY - cy) < radius * 1.38f }) return@forEach
 
             // Seed matching natural deposits inside this parcel
             val seedTypes: List<Pair<ResourceType, Int>> = when (zone) {

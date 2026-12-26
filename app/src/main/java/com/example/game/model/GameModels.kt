@@ -506,7 +506,8 @@ data class GraphicsSettings(
     val highQualityTerrain: Boolean = true,
     val showParticles: Boolean = true,
     val showGridLines: Boolean = false,
-    val maxPopulationLimit: Int = 120
+    val maxPopulationLimit: Int = 120,
+    val soundEnabled: Boolean = true
 )
 
 @JsonClass(generateAdapter = true)

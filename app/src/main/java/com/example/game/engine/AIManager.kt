@@ -19,7 +19,8 @@ class AIManager(
     private val agricultureManager: AgricultureManager,
     private val deploymentManager: DeploymentManager,
     private val researchManager: ResearchManager,
-    private val peaceWarManager: PeaceWarManager
+    private val peaceWarManager: PeaceWarManager,
+    private val territoryManager: TerritoryManager = TerritoryManager()
 ) {
 
     fun updateAI(state: GameState, chunks: ChunkManager, dt: Float): GameState {
@@ -98,6 +99,60 @@ class AIManager(
         else if (tower < 1) tryBuildNearHome(BuildingType.TOWER, -8, -1)
         else if (nest == null) tryBuildNearHome(BuildingType.ROC_NEST, 4, 4)
         else if (farms < 2) tryBuildNearHome(BuildingType.FARM, 5, 1)
+
+        // 2.5. Multi-settlement expansion & resource competition (AI fights for rich lands!)
+        if (next.enemyKingdom.settlements.size < GameConfig.AI_MAX_SETTLEMENTS &&
+            next.enemyKingdom.resources.gold >= 400
+        ) {
+            val bestNeutral = next.landParcels
+                .filter { it.ownerFaction == null && it.priceGold <= next.enemyKingdom.resources.gold }
+                .minByOrNull { p ->
+                    val d = hypot(p.centerX - home.centerX, p.centerY - home.centerY)
+                    val zoneBias = when (p.zoneType) {
+                        com.example.game.model.ResourceZoneType.GOLD_RICH -> -12f
+                        com.example.game.model.ResourceZoneType.STONE_RICH -> -8f
+                        com.example.game.model.ResourceZoneType.FOREST_RICH -> -5f
+                        else -> 0f
+                    }
+                    d + zoneBias
+                }
+            if (bestNeutral != null) {
+                next = territoryManager.purchaseRemoteParcel(next, resourceManager, Faction.ENEMY, bestNeutral.id)
+            }
+        }
+        // Build Settlement Center & defensive Tower inside owned AI settlements
+        next.enemyKingdom.settlements.forEach { stl ->
+            val sx = stl.baseTerritory.centerX.toInt()
+            val sy = stl.baseTerritory.centerY.toInt()
+            if (stl.centerBuildingId == null) {
+                var placed = false
+                for (r in 0..3) {
+                    if (placed) break
+                    for (oy in -r..r) {
+                        if (placed) break
+                        for (ox in -r..r) {
+                            val before = next.buildings.size
+                            next = buildingManager.placeBuilding(next, chunks, Faction.ENEMY, BuildingType.SETTLEMENT_CENTER, sx + ox, sy + oy)
+                            if (next.buildings.size > before) {
+                                placed = true
+                                break
+                            }
+                        }
+                    }
+                }
+            } else {
+                val hasLocalTower = next.buildings.any {
+                    it.faction == Faction.ENEMY && it.type == BuildingType.TOWER && stl.containsPoint(it.centerX, it.centerY)
+                }
+                if (!hasLocalTower && next.enemyKingdom.resources.stone >= 95 && next.enemyKingdom.resources.wood >= 50) {
+                    val before = next.buildings.size
+                    next = buildingManager.placeBuilding(next, chunks, Faction.ENEMY, BuildingType.TOWER, sx + 3, sy - 2)
+                    if (next.buildings.size == before) {
+                        next = buildingManager.placeBuilding(next, chunks, Faction.ENEMY, BuildingType.TOWER, sx - 3, sy + 2)
+                    }
+                }
+            }
+        }
 
         // 3. Train workers & balanced military army
         val workerCount = eUnits.count { it.type == UnitType.WORKER }

@@ -3,6 +3,8 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.game.audio.GameSoundManager
+import com.example.game.audio.RtsSound
 import com.example.game.config.GameConfig
 import com.example.game.data.SaveManager
 import com.example.game.data.SaveSlotEntity
@@ -83,6 +85,7 @@ data class HudUiState(
 class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     val worldManager = WorldManager()
+    val soundManager = GameSoundManager()
     private val saveManager = SaveManager(application)
 
     private val _uiState = MutableStateFlow(HudUiState())
@@ -181,12 +184,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 if (current.screen != AppScreen.GAME || current.isPaused) continue
                 val gs = current.gameState ?: continue
 
+                soundManager.enabled = gs.settings.soundEnabled
                 val stepped = worldManager.stepSimulation(
                     gs,
                     rawDt * current.simSpeed,
                     current.camera.centerX,
                     current.camera.centerY
                 )
+                dispatchSimulationSounds(gs, stepped)
 
                 _uiState.update { it.copy(gameState = stepped) }
 
@@ -262,6 +267,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun focusRoc() {
         val gs = _uiState.value.gameState ?: return
+        soundManager.play(RtsSound.ROC_CRY)
         _uiState.update {
             it.copy(
                 selectedRoc = true,
@@ -363,6 +369,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val ty = worldY.toInt() - (GameConfig.BUILDING_DEFS[type]?.sizeTiles ?: 2) / 2
                 val next = worldManager.placePlayerBuilding(gs, type, tx, ty)
                 val placed = next.buildings.size > gs.buildings.size
+                if (placed) soundManager.play(RtsSound.BUILD_START)
                 _uiState.update {
                     it.copy(
                         gameState = next,
@@ -544,6 +551,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 if (parcel != null) {
                     val next = worldManager.purchaseRemoteParcel(gs, parcel.id)
                     val bought = next.playerKingdom.settlements.size > gs.playerKingdom.settlements.size
+                    if (bought) soundManager.play(RtsSound.SETTLEMENT_FOUNDED)
                     val newStl = if (bought) next.playerKingdom.settlements.lastOrNull() else null
                     _uiState.update {
                         it.copy(
@@ -971,26 +979,113 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val gs = st.gameState ?: return
         val action = st.pendingWarWarning ?: return
         val next = when (action) {
-            is PendingDeploymentAction.Move ->
+            is PendingDeploymentAction.Move -> {
+                soundManager.play(RtsSound.ORDER_MOVE)
                 worldManager.unitManager.issueMoveOrder(gs, action.unitIds, action.x, action.y)
-            is PendingDeploymentAction.AttackMove ->
+            }
+            is PendingDeploymentAction.AttackMove -> {
+                soundManager.play(RtsSound.ORDER_ATTACK)
                 worldManager.unitManager.issueAttackMoveOrder(gs, action.unitIds, action.x, action.y)
-            is PendingDeploymentAction.Guard ->
+            }
+            is PendingDeploymentAction.Guard -> {
+                soundManager.play(RtsSound.ORDER_MOVE)
                 worldManager.unitManager.issueGuardLocationOrder(gs, action.unitIds, action.x, action.y)
-            is PendingDeploymentAction.AttackEntity ->
+            }
+            is PendingDeploymentAction.AttackEntity -> {
+                soundManager.play(RtsSound.ORDER_ATTACK)
                 worldManager.unitManager.issueAttackOrder(gs, action.unitIds, action.targetId, action.x, action.y)
-            is PendingDeploymentAction.GroupAttackEntity ->
+            }
+            is PendingDeploymentAction.GroupAttackEntity -> {
+                soundManager.play(RtsSound.ORDER_ATTACK)
                 worldManager.unitManager.issueGroupTargetAttackOrder(gs, action.unitIds, action.targetId, action.x, action.y)
-            is PendingDeploymentAction.Reinforcements ->
+            }
+            is PendingDeploymentAction.Reinforcements -> {
+                soundManager.play(RtsSound.ORDER_ATTACK)
                 worldManager.requestReinforcements(gs, action.destX, action.destY, action.excludeIds)
-            is PendingDeploymentAction.RocDeploy ->
+            }
+            is PendingDeploymentAction.RocDeploy -> {
+                soundManager.play(RtsSound.ROC_CRY)
                 worldManager.deploymentManager.startWaveDeployment(gs, Faction.PLAYER, action.x, action.y, action.targetBuildingId)
+            }
+        }
+        if (next.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.WAR &&
+            gs.playerKingdom.peaceWarState != com.example.game.model.PeaceWarState.WAR
+        ) {
+            soundManager.play(RtsSound.WAR_HORN)
         }
         _uiState.update { it.copy(gameState = next, pendingWarWarning = null, toastAr = next.statusMessageAr) }
     }
 
     fun cancelPendingDeployment() {
+        soundManager.play(RtsSound.SELECT)
         _uiState.update { it.copy(pendingWarWarning = null, toastAr = "تم الإلغاء — بقيت مملكتك تحت حماية السلام") }
+    }
+
+    fun toggleSound() {
+        val gs = _uiState.value.gameState ?: return
+        val nextEnabled = !gs.settings.soundEnabled
+        soundManager.enabled = nextEnabled
+        if (nextEnabled) soundManager.play(RtsSound.SELECT)
+        _uiState.update {
+            it.copy(
+                gameState = gs.copy(settings = gs.settings.copy(soundEnabled = nextEnabled)),
+                toastAr = if (nextEnabled) "تم تفعيل الأصوات" else "تم كتم الأصوات"
+            )
+        }
+    }
+
+    private fun dispatchSimulationSounds(prev: GameState, next: GameState) {
+        if (!next.settings.soundEnabled) return
+        // Victory / Defeat
+        if (prev.outcome == com.example.game.model.MatchOutcome.ONGOING && next.outcome != com.example.game.model.MatchOutcome.ONGOING) {
+            soundManager.play(if (next.outcome == com.example.game.model.MatchOutcome.VICTORY) RtsSound.VICTORY else RtsSound.DEFEAT)
+            return
+        }
+        // Peace <-> War transitions (either kingdom entering War triggers war horn!)
+        val enteredWar = (prev.playerKingdom.peaceWarState != com.example.game.model.PeaceWarState.WAR &&
+            next.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.WAR) ||
+            (prev.enemyKingdom.peaceWarState != com.example.game.model.PeaceWarState.WAR &&
+                next.enemyKingdom.peaceWarState == com.example.game.model.PeaceWarState.WAR)
+        if (enteredWar) {
+            soundManager.play(RtsSound.WAR_HORN)
+        } else if (prev.playerKingdom.peaceWarState != com.example.game.model.PeaceWarState.PEACE &&
+            next.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.PEACE
+        ) {
+            soundManager.play(RtsSound.PEACE_CHORD)
+        }
+        // Settlement conquest / loss fanfare
+        if (next.playerKingdom.settlements.size > prev.playerKingdom.settlements.size ||
+            next.enemyKingdom.settlements.size > prev.enemyKingdom.settlements.size
+        ) {
+            soundManager.play(RtsSound.SETTLEMENT_CONQUERED)
+        }
+        // Newly completed player building chime
+        val prevComplete = prev.buildings.count { it.faction == Faction.PLAYER && it.isComplete }
+        val nextComplete = next.buildings.count { it.faction == Faction.PLAYER && it.isComplete }
+        if (nextComplete > prevComplete) {
+            soundManager.play(RtsSound.BUILD_COMPLETE)
+        }
+        // New projectiles (arrows)
+        if (next.projectiles.size > prev.projectiles.size) {
+            soundManager.play(RtsSound.ARROW_SHOT)
+        }
+        // Visual FX -> combat hit / explosion / gather tap
+        if (next.effects.size > prev.effects.size) {
+            val newest = next.effects.last()
+            when (newest.kind) {
+                com.example.game.model.FxKind.EXPLOSION -> soundManager.play(RtsSound.EXPLOSION)
+                com.example.game.model.FxKind.HIT -> soundManager.play(RtsSound.COMBAT_HIT)
+                com.example.game.model.FxKind.DROP_RING -> soundManager.play(RtsSound.ROC_CRY)
+                com.example.game.model.FxKind.GATHER_SPARK -> {
+                    val isWood = next.resourceNodes.any {
+                        it.type == com.example.game.model.ResourceType.WOOD &&
+                            hypot(it.tileX + 0.5f - newest.x, it.tileY + 0.5f - newest.y) < 1f
+                    }
+                    soundManager.play(if (isWood) RtsSound.GATHER_WOOD else RtsSound.GATHER_MINE)
+                }
+                else -> Unit
+            }
+        }
     }
 
     fun recallAndReloadIntoRoc() {
@@ -1001,6 +1096,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateGraphicsSettings(settings: GraphicsSettings) {
         val gs = _uiState.value.gameState ?: return
+        soundManager.enabled = settings.soundEnabled
         _uiState.update { it.copy(gameState = gs.copy(settings = settings)) }
     }
 
@@ -1086,6 +1182,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         loopJob?.cancel()
+        soundManager.release()
         super.onCleared()
     }
 }

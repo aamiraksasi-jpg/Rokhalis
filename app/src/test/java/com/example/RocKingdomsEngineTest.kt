@@ -1536,4 +1536,95 @@ class RocKingdomsEngineTest {
         assertTrue(restored.buildings.any { it.type == BuildingType.GATE })
         assertTrue(restored.buildings.any { it.type == BuildingType.TOWER })
     }
+
+    @Test
+    fun multipleSettlementsConquestLootAndAiExpansion() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 8888L)
+
+        // 1. World exposes expanded strategic resource-rich parcels (up to 14) for multi-settlement warfare
+        assertTrue("Expected at least 12 neutral resource parcels, got ${state.landParcels.size}", state.landParcels.size >= 12)
+
+        // 2. AI expands autonomously by purchasing a neutral resource parcel & founding a settlement center
+        state = state.copy(
+            enemyKingdom = state.enemyKingdom.copy(
+                resources = state.enemyKingdom.resources.copy(gold = 2000, wood = 1500, stone = 1500, iron = 500, food = 1000)
+            ),
+            playerKingdom = state.playerKingdom.copy(
+                resources = state.playerKingdom.resources.copy(gold = 2000, wood = 1500, stone = 1500, iron = 500, food = 1000)
+            )
+        )
+        state = wm.aiManager.updateAI(state, wm.chunkManager, 10f)
+        assertTrue("AI should purchase a strategic parcel and establish a settlement", state.enemyKingdom.settlements.isNotEmpty())
+        val enemyStl = state.enemyKingdom.settlements.first()
+
+        // Ensure enemy settlement has a complete SETTLEMENT_CENTER and a local STORAGE building
+        var enemyCenter = state.buildings.firstOrNull {
+            it.faction == Faction.ENEMY && it.type == BuildingType.SETTLEMENT_CENTER && enemyStl.containsPoint(it.centerX, it.centerY)
+        }
+        if (enemyCenter == null) {
+            val sx = enemyStl.baseTerritory.centerX.toInt()
+            val sy = enemyStl.baseTerritory.centerY.toInt()
+            state = wm.buildingManager.placeBuilding(state, wm.chunkManager, Faction.ENEMY, BuildingType.SETTLEMENT_CENTER, sx, sy)
+            enemyCenter = state.buildings.last()
+        }
+        val storageSpot = (-4..4).flatMap { dy -> (-4..4).map { dx -> (enemyStl.baseTerritory.centerX.toInt() + dx) to (enemyStl.baseTerritory.centerY.toInt() + dy) } }
+            .first { (tx, ty) -> wm.territoryManager.canPlaceBuilding(state, wm.chunkManager, Faction.ENEMY, BuildingType.STORAGE, tx, ty) }
+        state = wm.buildingManager.placeBuilding(state, wm.chunkManager, Faction.ENEMY, BuildingType.STORAGE, storageSpot.first, storageSpot.second)
+        val enemyStorageId = state.buildings.last().id
+        state = state.copy(
+            buildings = state.buildings.map {
+                if (it.id == enemyCenter.id || it.id == enemyStorageId) it.copy(buildProgress = 1f, isComplete = true) else it
+            }
+        )
+
+        // 3. True Conquest: Player destroys enemy SETTLEMENT_CENTER while a player soldier is nearby
+        val conqueror = UnitEntity(
+            id = "p_conqueror",
+            faction = Faction.PLAYER,
+            type = UnitType.INFANTRY,
+            x = enemyStl.baseTerritory.centerX + 2f,
+            y = enemyStl.baseTerritory.centerY,
+            hp = 135f,
+            maxHp = 135f
+        )
+        val playerResBefore = state.playerKingdom.resources
+        val afterConquest = wm.combatManager.updateCombat(
+            state.copy(
+                units = state.units + conqueror,
+                buildings = state.buildings.map { if (it.id == enemyCenter.id) it.copy(hp = 0f) else it }
+            ),
+            0.1f
+        )
+
+        // Settlement, LandParcel, and local intact building transfer to PLAYER
+        assertTrue("Enemy should lose conquered settlement", afterConquest.enemyKingdom.settlements.none { it.id == enemyStl.id })
+        assertTrue("Player should gain conquered settlement", afterConquest.playerKingdom.settlements.any { it.id == enemyStl.id })
+        val parcelAfter = afterConquest.landParcels.first { it.settlementId == enemyStl.id }
+        assertEquals(Faction.PLAYER, parcelAfter.ownerFaction)
+        val capturedStorage = afterConquest.buildings.first { it.id == enemyStorageId }
+        assertEquals("Intact building inside settlement must transfer to conqueror", Faction.PLAYER, capturedStorage.faction)
+
+        val capturedCenter = afterConquest.buildings.first {
+            it.faction == Faction.PLAYER && it.type == BuildingType.SETTLEMENT_CENTER && enemyStl.containsPoint(it.centerX, it.centerY)
+        }
+        assertEquals(capturedCenter.maxHp * 0.40f, capturedCenter.hp, 0.5f)
+
+        // Conquest loot spoils awarded to conqueror
+        assertEquals(playerResBefore.gold + GameConfig.SETTLEMENT_CONQUEST_LOOT_GOLD, afterConquest.playerKingdom.resources.gold)
+        assertEquals(playerResBefore.wood + GameConfig.SETTLEMENT_CONQUEST_LOOT_WOOD, afterConquest.playerKingdom.resources.wood)
+        assertEquals(playerResBefore.stone + GameConfig.SETTLEMENT_CONQUEST_LOOT_STONE, afterConquest.playerKingdom.resources.stone)
+        assertEquals(playerResBefore.food + GameConfig.SETTLEMENT_CONQUEST_LOOT_FOOD, afterConquest.playerKingdom.resources.food)
+
+        // 4. GraphicsSettings.soundEnabled defaults to true and persists across Moshi JSON serialization
+        assertTrue(afterConquest.settings.soundEnabled)
+        val moshi = com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+        val adapter = moshi.adapter(com.example.game.model.GameState::class.java)
+        val muted = afterConquest.copy(settings = afterConquest.settings.copy(soundEnabled = false))
+        val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(muted)))!!
+        assertFalse(restored.settings.soundEnabled)
+        assertEquals(1, restored.playerKingdom.settlements.size)
+    }
 }

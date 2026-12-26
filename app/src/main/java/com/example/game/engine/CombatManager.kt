@@ -328,30 +328,101 @@ class CombatManager(
                 statusMsg = "دُمّر منزل! انخفض الحد السكاني دون فقدان وحداتك الحالية"
             }
             if (db.type == BuildingType.SETTLEMENT_CENTER) {
-                if (db.faction == Faction.PLAYER) {
-                    val lostSettlement = playerSettlements.find { it.centerBuildingId == db.id }
-                    playerSettlements = playerSettlements.map { s ->
-                        if (s.centerBuildingId == db.id) s.copy(centerBuildingId = null) else s
-                    }
-                    if (lostSettlement != null) {
-                        updatedParcels = updatedParcels.map { p ->
-                            if (p.settlementId == lostSettlement.id) p.copy(ownerFaction = null, settlementId = null) else p
+                val enemyFaction = if (db.faction == Faction.PLAYER) Faction.ENEMY else Faction.PLAYER
+                val srcSettlements = if (db.faction == Faction.PLAYER) playerSettlements else enemySettlements
+                val lostSettlement = srcSettlements.find { it.centerBuildingId == db.id || it.containsPoint(db.centerX, db.centerY) }
+                val hasConquerorUnits = lostSettlement != null && aliveUnits.any { u ->
+                    u.faction == enemyFaction &&
+                        u.type.isMilitary &&
+                        u.activity != UnitActivity.LOADED_IN_ROC &&
+                        hypot(u.x - lostSettlement.baseTerritory.centerX, u.y - lostSettlement.baseTerritory.centerY) <=
+                        lostSettlement.baseTerritory.radius + 6f
+                }
+
+                if (lostSettlement != null && hasConquerorUnits && !state.kingdom(enemyFaction).defeated) {
+                    // TRUE CONQUEST: Transfer settlement, parcel, intact buildings, captured center & loot spoils!
+                    val capturedCenterId = "bld_${seq++}"
+                    val capturedCenter = db.copy(
+                        id = capturedCenterId,
+                        faction = enemyFaction,
+                        hp = db.maxHp * 0.40f,
+                        buildProgress = 1f,
+                        isComplete = true,
+                        trainingQueue = emptyList(),
+                        rallyPoint = null
+                    )
+                    // Transfer intact non-center buildings inside the conquered settlement
+                    for (bIdx in buildings.indices) {
+                        val b = buildings[bIdx]
+                        if (b.hp > 0f && b.faction == db.faction && b.type != BuildingType.TOWN_CENTER &&
+                            lostSettlement.containsPoint(b.centerX, b.centerY)
+                        ) {
+                            buildings[bIdx] = b.copy(faction = enemyFaction, trainingQueue = emptyList(), rallyPoint = null)
                         }
+                    }
+                    buildings.add(capturedCenter)
+
+                    val conqueredName = lostSettlement.nameAr.replace(Regex("مستوطنة #\\d+"), "مستوطنة مفتوحة")
+                    val conqueredSettlement = lostSettlement.copy(
+                        faction = enemyFaction,
+                        nameAr = conqueredName,
+                        centerBuildingId = capturedCenterId
+                    )
+                    updatedParcels = updatedParcels.map { p ->
+                        if (p.settlementId == lostSettlement.id) p.copy(ownerFaction = enemyFaction, settlementId = lostSettlement.id) else p
+                    }
+                    val spoils = com.example.game.model.ResourceAmounts(
+                        food = GameConfig.SETTLEMENT_CONQUEST_LOOT_FOOD,
+                        wood = GameConfig.SETTLEMENT_CONQUEST_LOOT_WOOD,
+                        stone = GameConfig.SETTLEMENT_CONQUEST_LOOT_STONE,
+                        gold = GameConfig.SETTLEMENT_CONQUEST_LOOT_GOLD
+                    )
+                    if (db.faction == Faction.PLAYER) {
                         playerSettlements = playerSettlements.filterNot { it.id == lostSettlement.id }
-                    }
-                    statusMsg = "سقط مركز استيطاني! تم تحرير المنطقة وأصبحت متاحة للاستحواذ"
-                } else {
-                    val lostSettlement = enemySettlements.find { it.centerBuildingId == db.id }
-                    enemySettlements = enemySettlements.map { s ->
-                        if (s.centerBuildingId == db.id) s.copy(centerBuildingId = null) else s
-                    }
-                    if (lostSettlement != null) {
-                        updatedParcels = updatedParcels.map { p ->
-                            if (p.settlementId == lostSettlement.id) p.copy(ownerFaction = null, settlementId = null) else p
-                        }
+                        enemySettlements = enemySettlements + conqueredSettlement
+                        enemyRes = com.example.game.model.ResourceAmounts(
+                            food = enemyRes.food + spoils.food,
+                            wood = enemyRes.wood + spoils.wood,
+                            stone = enemyRes.stone + spoils.stone,
+                            iron = enemyRes.iron,
+                            gold = enemyRes.gold + spoils.gold,
+                            copper = enemyRes.copper,
+                            coal = enemyRes.coal
+                        )
+                        statusMsg = "سقطت مستوطنتك! استولى العدو على المنطقة وغنم مواردها!"
+                    } else {
                         enemySettlements = enemySettlements.filterNot { it.id == lostSettlement.id }
+                        playerSettlements = playerSettlements + conqueredSettlement
+                        playerRes = com.example.game.model.ResourceAmounts(
+                            food = playerRes.food + spoils.food,
+                            wood = playerRes.wood + spoils.wood,
+                            stone = playerRes.stone + spoils.stone,
+                            iron = playerRes.iron,
+                            gold = playerRes.gold + spoils.gold,
+                            copper = playerRes.copper,
+                            coal = playerRes.coal
+                        )
+                        statusMsg = "انتصار! استوليت على مستوطنة العدو وغنمت +${spoils.gold} ذهب و+${spoils.wood} خشب!"
                     }
-                    statusMsg = "دُمّر مركز استيطاني للعدو! أصبحت أرض الموارد متاحة للاستحواذ"
+                } else {
+                    // No conqueror units nearby -> release settlement parcel back to neutral
+                    if (db.faction == Faction.PLAYER) {
+                        if (lostSettlement != null) {
+                            updatedParcels = updatedParcels.map { p ->
+                                if (p.settlementId == lostSettlement.id) p.copy(ownerFaction = null, settlementId = null) else p
+                            }
+                            playerSettlements = playerSettlements.filterNot { it.id == lostSettlement.id }
+                        }
+                        statusMsg = "سقط مركز استيطاني! تم تحرير المنطقة وأصبحت متاحة للاستحواذ"
+                    } else {
+                        if (lostSettlement != null) {
+                            updatedParcels = updatedParcels.map { p ->
+                                if (p.settlementId == lostSettlement.id) p.copy(ownerFaction = null, settlementId = null) else p
+                            }
+                            enemySettlements = enemySettlements.filterNot { it.id == lostSettlement.id }
+                        }
+                        statusMsg = "دُمّر مركز استيطاني للعدو! أصبحت أرض الموارد متاحة للاستحواذ"
+                    }
                 }
             }
             if (db.type == BuildingType.TOWN_CENTER) {

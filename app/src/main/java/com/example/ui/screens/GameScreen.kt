@@ -173,6 +173,7 @@ fun GameScreen(
                             }
                             viewModel.setSimSpeed(next)
                         },
+                        onToggleSound = { viewModel.toggleSound() },
                         onPause = { viewModel.togglePause() }
                     )
                     IdleWorkersButton(
@@ -204,6 +205,7 @@ fun GameScreen(
                                 }
                                 viewModel.setSimSpeed(next)
                             },
+                            onToggleSound = { viewModel.toggleSound() },
                             onPause = { viewModel.togglePause() },
                             modifier = Modifier.weight(1f)
                         )

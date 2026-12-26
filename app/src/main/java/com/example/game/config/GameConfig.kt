@@ -37,6 +37,13 @@ object GameConfig {
     // Passive Market trade income
     const val MARKET_GOLD_TICK_SEC = 10.0f
     const val MARKET_GOLD_PER_LEVEL = 12
+
+    // Settlement conquest spoils & multi-settlement AI cap
+    const val SETTLEMENT_CONQUEST_LOOT_GOLD = 120
+    const val SETTLEMENT_CONQUEST_LOOT_WOOD = 90
+    const val SETTLEMENT_CONQUEST_LOOT_STONE = 70
+    const val SETTLEMENT_CONQUEST_LOOT_FOOD = 60
+    const val AI_MAX_SETTLEMENTS = 4
     const val PEACE_COMBAT_COOLDOWN_SEC = 5.0f
     const val MIN_WAR_DURATION_SEC = 10.0f
     const val STORAGE_DESTRUCTION_LOSS_RATIO = 0.25f

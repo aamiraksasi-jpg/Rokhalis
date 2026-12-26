@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Upgrade
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -130,6 +132,7 @@ fun TopResourceHud(
     onDeclareWar: () -> Unit,
     onRequestPeace: () -> Unit,
     onToggleSpeed: () -> Unit,
+    onToggleSound: () -> Unit = {},
     onPause: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -255,6 +258,14 @@ fun TopResourceHud(
                             Icon(Icons.Default.FastForward, contentDescription = "سرعة اللعبة", tint = BrightGold, modifier = Modifier.size(15.dp))
                             Text("${simSpeed}x", style = MaterialTheme.typography.labelSmall, color = BrightGold)
                         }
+                    }
+
+                    IconButton(onClick = onToggleSound, modifier = Modifier.testTag("sound_toggle_btn")) {
+                        Icon(
+                            if (gameState.settings.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                            contentDescription = if (gameState.settings.soundEnabled) "كتم الصوت" else "تشغيل الصوت",
+                            tint = if (gameState.settings.soundEnabled) BrightGold else MutedSand
+                        )
                     }
 
                     IconButton(onClick = onPause, modifier = Modifier.testTag("pause_button")) {
@@ -1235,6 +1246,9 @@ fun SettingsPanel(
             }
             SettingRow("إظهار شبكة المربعات", settings.showGridLines) {
                 onChange(settings.copy(showGridLines = it))
+            }
+            SettingRow("الأصوات والمؤثرات الصوتية", settings.soundEnabled) {
+                onChange(settings.copy(soundEnabled = it))
             }
         }
     }
