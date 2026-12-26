@@ -11,15 +11,15 @@ import com.example.game.model.UnitType
 object GameConfig {
     // World & Chunking (configurable, no artificial visible border inside active view)
     const val CHUNK_SIZE = 16
-    const val WORLD_CHUNKS_X = 6 // 96 tiles wide internally
-    const val WORLD_CHUNKS_Y = 5 // 80 tiles tall internally
+    const val WORLD_CHUNKS_X = 9
+    const val WORLD_CHUNKS_Y = 7
     const val WORLD_WIDTH = CHUNK_SIZE * WORLD_CHUNKS_X
     const val WORLD_HEIGHT = CHUNK_SIZE * WORLD_CHUNKS_Y
     const val ACTIVE_CHUNK_RADIUS = 3
     const val TILE_PIXEL_SIZE = 44f
 
     // Territory & Peace/War Rules (expansion occurs via founding & conquering settlements)
-    const val INITIAL_TERRITORY_RADIUS = 12.5f
+    const val INITIAL_TERRITORY_RADIUS = 16f
     const val SETTLEMENT_SQUARE_HALF_SIZE = 7.5f
     const val REMOTE_SETTLEMENT_RADIUS = 7.5f
 

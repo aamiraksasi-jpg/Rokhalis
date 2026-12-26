@@ -248,7 +248,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { st ->
             st.copy(
                 camera = st.camera.copy(
-                    zoom = (st.camera.zoom * scaleFactor).coerceIn(0.55f, 2.2f)
+                    zoom = (st.camera.zoom * scaleFactor).coerceIn(0.4f, 2.2f)
                 )
             )
         }

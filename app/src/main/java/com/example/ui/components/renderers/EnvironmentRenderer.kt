@@ -63,10 +63,10 @@ fun DrawScope.drawClassicTerrainTile(
     val subtle = hash / 255f
     val base = when (tile) {
         TerrainType.GRASSLAND -> when {
-            subtle > 0.72f -> Color(0xFF6B9949)
-            subtle > 0.44f -> Color(0xFF628E43)
-            subtle > 0.18f -> Color(0xFF5C853F)
-            else -> Color(0xFF689347)
+            subtle > 0.72f -> Color(0xFF6F8A3E)
+            subtle > 0.44f -> Color(0xFF6A853B)
+            subtle > 0.18f -> Color(0xFF678239)
+            else -> Color(0xFF6D883D)
         }
         TerrainType.FOREST -> if (subtle > 0.5f) Color(0xFF3F6A32) else Color(0xFF375F2C)
         TerrainType.AGRICULTURAL -> if (subtle > 0.5f) AgriSoil else Color(0xFF908441)

@@ -83,17 +83,17 @@ fun DrawScope.drawClassicBuilding(
     }
 
     when (b.type) {
-        BuildingType.TOWN_CENTER -> drawTownCenter(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
-        BuildingType.SETTLEMENT_CENTER -> drawSettlementCenter(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
-        BuildingType.HOUSE -> drawHouse(topLeft, w, h, b.level, teamColor, teamBright, outline, alpha)
-        BuildingType.STORAGE -> drawStorage(topLeft, w, h, b.level, teamColor, teamBright, outline, alpha)
-        BuildingType.MARKET -> drawMarket(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
-        BuildingType.FARM -> drawFarm(topLeft, w, h, b.level, b.farmState?.stage ?: CropStage.EMPTY, outline, time, alpha)
-        BuildingType.BARRACKS -> drawBarracks(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
-        BuildingType.TOWER -> drawWatchTower(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
-        BuildingType.WALL -> drawWall(topLeft, w, h, b.level, teamColor, teamBright, outline, alpha)
-        BuildingType.GATE -> drawGate(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
-        BuildingType.ROC_NEST -> drawRocNest(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
+        BuildingType.TOWN_CENTER -> drawTownCenter(topLeft, w, h, 1, teamColor, teamBright, outline, time, alpha)
+        BuildingType.SETTLEMENT_CENTER -> drawSettlementCenter(topLeft, w, h, 1, teamColor, teamBright, outline, time, alpha)
+        BuildingType.HOUSE -> drawHouse(topLeft, w, h, 1, teamColor, teamBright, outline, alpha)
+        BuildingType.STORAGE -> drawStorage(topLeft, w, h, 1, teamColor, teamBright, outline, alpha)
+        BuildingType.MARKET -> drawMarket(topLeft, w, h, 1, teamColor, teamBright, outline, time, alpha)
+        BuildingType.FARM -> drawFarm(topLeft, w, h, 1, b.farmState?.stage ?: CropStage.EMPTY, outline, time, alpha)
+        BuildingType.BARRACKS -> drawBarracks(topLeft, w, h, 1, teamColor, teamBright, outline, time, alpha)
+        BuildingType.TOWER -> drawWatchTower(topLeft, w, h, 1, teamColor, teamBright, outline, time, alpha)
+        BuildingType.WALL -> drawWall(topLeft, w, h, 1, teamColor, teamBright, outline, alpha)
+        BuildingType.GATE -> drawGate(topLeft, w, h, 1, teamColor, teamBright, outline, time, alpha)
+        BuildingType.ROC_NEST -> drawRocNest(topLeft, w, h, 1, teamColor, teamBright, outline, time, alpha)
     }
 
     // Construction scaffolding overlay
