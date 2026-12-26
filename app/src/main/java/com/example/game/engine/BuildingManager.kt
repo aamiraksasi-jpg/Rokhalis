@@ -93,8 +93,19 @@ class BuildingManager(
             maxLife = 0.7f
         )
 
+        // Link newly placed Settlement Center to its owning Settlement if applicable
+        val updatedKingdom = if (type == BuildingType.SETTLEMENT_CENTER) {
+            val k = spent.kingdom(faction)
+            val updatedSettlements = k.settlements.map { s ->
+                if (s.centerBuildingId == null && s.containsPoint(newBuilding.centerX, newBuilding.centerY)) {
+                    s.copy(centerBuildingId = id)
+                } else s
+            }
+            k.copy(settlements = updatedSettlements)
+        } else spent.kingdom(faction)
+
         val msg = if (faction == Faction.PLAYER) "بدأ بناء ${type.labelAr}" else spent.statusMessageAr
-        return spent.copy(
+        return spent.withKingdom(updatedKingdom).copy(
             buildings = spent.buildings + newBuilding,
             units = updatedUnits,
             effects = spent.effects + fx,
@@ -180,7 +191,7 @@ class BuildingManager(
     ): GameState {
         val b = state.buildings.find {
             it.id == buildingId && it.faction == faction && it.isComplete &&
-                (it.type == BuildingType.TOWN_CENTER || it.type == BuildingType.BARRACKS)
+                (it.type == BuildingType.TOWN_CENTER || it.type == BuildingType.SETTLEMENT_CENTER || it.type == BuildingType.BARRACKS)
         } ?: return state
 
         val clampedX = worldX.coerceIn(1.5f, state.worldWidth - 2.5f)
@@ -189,7 +200,7 @@ class BuildingManager(
         val rally: RallyPoint
         val statusAr: String
 
-        if (b.type == BuildingType.TOWN_CENTER) {
+        if (b.type == BuildingType.TOWN_CENTER || b.type == BuildingType.SETTLEMENT_CENTER) {
             val clickedFarm = state.buildings.find {
                 it.faction == faction && it.type == BuildingType.FARM && it.isComplete &&
                     clampedX in (it.tileX - 0.3f)..(it.tileX + it.sizeTiles + 0.3f) &&
@@ -364,7 +375,7 @@ class BuildingManager(
             else -> MatchOutcome.ONGOING
         }
 
-        return state.copy(
+        var nextState = state.copy(
             buildings = finalBuildings,
             units = state.units + spawnedUnits,
             nextEntitySeq = nextSeq,
@@ -377,6 +388,23 @@ class BuildingManager(
                 MatchOutcome.ONGOING -> state.statusMessageAr
             }
         )
+
+        // Passive historical bazaar/market trade gold income
+        val mTimer = nextState.marketGoldTimer + dt
+        if (mTimer >= GameConfig.MARKET_GOLD_TICK_SEC) {
+            nextState = nextState.copy(marketGoldTimer = 0f)
+            val playerGold = finalBuildings
+                .filter { it.faction == Faction.PLAYER && it.isComplete && it.type == BuildingType.MARKET }
+                .sumOf { GameConfig.MARKET_GOLD_PER_LEVEL * it.level }
+            val enemyGold = finalBuildings
+                .filter { it.faction == Faction.ENEMY && it.isComplete && it.type == BuildingType.MARKET }
+                .sumOf { GameConfig.MARKET_GOLD_PER_LEVEL * it.level }
+            if (playerGold > 0) nextState = resourceManager.addResources(nextState, Faction.PLAYER, ResourceType.GOLD, playerGold)
+            if (enemyGold > 0) nextState = resourceManager.addResources(nextState, Faction.ENEMY, ResourceType.GOLD, enemyGold)
+        } else {
+            nextState = nextState.copy(marketGoldTimer = mTimer)
+        }
+        return nextState
     }
 
     private fun applyRallyOnSpawn(

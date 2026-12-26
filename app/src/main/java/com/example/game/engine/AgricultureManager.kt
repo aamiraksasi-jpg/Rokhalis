@@ -123,7 +123,9 @@ class AgricultureManager {
         return buildings
             .filter {
                 it.faction == faction && it.isComplete &&
-                    (it.type == BuildingType.STORAGE || it.type == BuildingType.TOWN_CENTER)
+                    (it.type == BuildingType.STORAGE ||
+                        it.type == BuildingType.TOWN_CENTER ||
+                        it.type == BuildingType.SETTLEMENT_CENTER)
             }
             .minByOrNull {
                 val dx = it.centerX - x

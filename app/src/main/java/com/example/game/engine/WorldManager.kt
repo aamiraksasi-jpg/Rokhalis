@@ -54,7 +54,13 @@ class WorldManager {
         val (px, py) = generator.playerHomeCenter()
         val (ex, ey) = generator.enemyHomeCenter()
 
-        val nodes = generator.generateInitialResources(GameConfig.WORLD_WIDTH, GameConfig.WORLD_HEIGHT)
+        val baseNodes = generator.generateInitialResources(GameConfig.WORLD_WIDTH, GameConfig.WORLD_HEIGHT)
+        val (landParcels, parcelNodes) = generator.generatePurchasableLandParcels(
+            GameConfig.WORLD_WIDTH,
+            GameConfig.WORLD_HEIGHT,
+            baseNodes
+        )
+        val nodes = baseNodes + parcelNodes
         var seq = 1
 
         val playerTCDef = GameConfig.BUILDING_DEFS[BuildingType.TOWN_CENTER]!!
@@ -152,6 +158,7 @@ class WorldManager {
             buildings = listOf(playerTC, enemyTC),
             units = initialUnits,
             resourceNodes = nodes,
+            landParcels = landParcels,
             playerRoc = RocState(faction = Faction.PLAYER, x = px + 0.5f, y = py - 2.0f),
             enemyRoc = RocState(faction = Faction.ENEMY, x = ex + 0.5f, y = ey - 2.0f),
             aiState = AIState(
@@ -221,6 +228,12 @@ class WorldManager {
 
     fun purchasePlayerTerritory(state: GameState, centerX: Float, centerY: Float): GameState =
         territoryManager.purchaseTerritory(state, resourceManager, Faction.PLAYER, centerX, centerY)
+
+    fun purchaseRemoteParcel(state: GameState, parcelId: String): GameState =
+        territoryManager.purchaseRemoteParcel(state, resourceManager, Faction.PLAYER, parcelId)
+
+    fun expandPlayerSettlement(state: GameState, settlementId: String, centerX: Float, centerY: Float): GameState =
+        territoryManager.expandSettlement(state, resourceManager, Faction.PLAYER, settlementId, centerX, centerY)
 
     fun setBuildingRallyPoint(state: GameState, buildingId: String, worldX: Float, worldY: Float): GameState =
         buildingManager.setRallyPoint(state, chunkManager, Faction.PLAYER, buildingId, worldX, worldY)

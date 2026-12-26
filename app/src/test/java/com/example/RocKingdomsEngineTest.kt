@@ -1122,4 +1122,116 @@ class RocKingdomsEngineTest {
         assertTrue(restored.resourceNodes.first { it.id == fixedGold.id }.isFixedKingdomMine)
         assertTrue(restored.resourceNodes.first { it.id == planted.id }.isPlantedTree)
     }
+
+    @Test
+    fun externalSettlementsResourceParcelsAndMarketWork() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 4242L)
+
+        // 1. Neutral purchasable resource-rich land parcels are generated with valid pricing
+        assertTrue("Expected at least 6 neutral resource parcels", state.landParcels.size >= 6)
+        val goldParcel = state.landParcels.firstOrNull { it.zoneType == com.example.game.model.ResourceZoneType.GOLD_RICH }
+            ?: state.landParcels.first()
+        assertTrue("Parcel price must exceed base", goldParcel.priceGold >= GameConfig.LAND_PARCEL_BASE_PRICE_GOLD[goldParcel.zoneType]!!)
+        assertTrue(
+            "Rich parcel should contain natural resource deposits inside its radius",
+            state.resourceNodes.any { goldParcel.contains(it.tileX + 0.5f, it.tileY + 0.5f) }
+        )
+
+        // Give player abundant gold & materials for founding & developing the settlement
+        state = state.copy(
+            playerKingdom = state.playerKingdom.copy(
+                resources = com.example.game.model.ResourceAmounts(
+                    food = 4000, wood = 4000, stone = 4000, iron = 2000, gold = 6000, copper = 1000, coal = 1000
+                )
+            )
+        )
+
+        // 2. Purchasing a remote neutral parcel creates a Settlement with its own territory & deducts exact gold
+        val goldBefore = state.playerKingdom.resources.gold
+        state = wm.purchaseRemoteParcel(state, goldParcel.id)
+        assertEquals(goldBefore - goldParcel.priceGold, state.playerKingdom.resources.gold)
+        assertEquals(1, state.playerKingdom.settlements.size)
+        val settlement = state.playerKingdom.settlements.first()
+        assertEquals(Faction.PLAYER, state.landParcels.first { it.id == goldParcel.id }.ownerFaction)
+        assertTrue(state.playerKingdom.containsPoint(goldParcel.centerX, goldParcel.centerY))
+
+        // 3. Place SETTLEMENT_CENTER inside the remote settlement (and verify it links to Settlement.centerBuildingId)
+        val cx = goldParcel.centerX.toInt() - 1
+        val cy = goldParcel.centerY.toInt() - 1
+        val centerPos = (-3..3).flatMap { dy -> (-3..3).map { dx -> (cx + dx) to (cy + dy) } }
+            .firstOrNull { (tx, ty) ->
+                wm.territoryManager.canPlaceBuilding(state, wm.chunkManager, Faction.PLAYER, BuildingType.SETTLEMENT_CENTER, tx, ty)
+            }
+        assertTrue("Should find valid tile for Settlement Center inside remote parcel", centerPos != null)
+        state = wm.placePlayerBuilding(state, BuildingType.SETTLEMENT_CENTER, centerPos!!.first, centerPos.second)
+        val stlCenter = state.buildings.first { it.faction == Faction.PLAYER && it.type == BuildingType.SETTLEMENT_CENTER }
+        assertEquals(stlCenter.id, state.playerKingdom.settlements.first().centerBuildingId)
+
+        // Complete the settlement center immediately & verify PEACE protection applies inside remote settlement
+        state = state.copy(
+            buildings = state.buildings.map {
+                if (it.id == stlCenter.id) it.copy(buildProgress = 1f, isComplete = true) else it
+            }
+        )
+        assertTrue("Remote settlement building should be protected during PEACE", wm.peaceWarManager.isBuildingProtected(state, stlCenter))
+
+        // 4. Expand the settlement's own border by purchasing adjacent land
+        val expandX = goldParcel.centerX + goldParcel.radius + GameConfig.SETTLEMENT_EXPANSION_RADIUS * 0.45f
+        val expandY = goldParcel.centerY
+        val goldBeforeExpand = state.playerKingdom.resources.gold
+        state = wm.expandPlayerSettlement(state, settlement.id, expandX.coerceAtMost(state.worldWidth - 5f), expandY)
+        val expanded = state.playerKingdom.settlements.first()
+        assertEquals(1, expanded.expandedTerritories.size)
+        assertEquals(goldBeforeExpand - GameConfig.nextTerritoryPriceGold(0), state.playerKingdom.resources.gold)
+
+        // 5. Worker gathering inside remote settlement recognizes SETTLEMENT_CENTER as valid drop-off storage
+        val storageCap = wm.resourceManager.storageCapacityPerResource(state, Faction.PLAYER)
+        assertTrue(
+            "Settlement Center must contribute to total storage capacity",
+            storageCap > GameConfig.BASE_TC_STORAGE_CAPACITY
+        )
+
+        // 6. Place MARKET inside main kingdom and verify passive gold income tick
+        val home = state.playerKingdom.territory
+        val mktPos = (-6..6).flatMap { dy -> (-6..6).map { dx -> (home.centerX.toInt() + dx) to (home.centerY.toInt() + dy) } }
+            .first { (tx, ty) ->
+                wm.territoryManager.canPlaceBuilding(state, wm.chunkManager, Faction.PLAYER, BuildingType.MARKET, tx, ty)
+            }
+        state = wm.placePlayerBuilding(state, BuildingType.MARKET, mktPos.first, mktPos.second)
+        val mkt = state.buildings.first { it.faction == Faction.PLAYER && it.type == BuildingType.MARKET }
+        state = state.copy(
+            buildings = state.buildings.map { if (it.id == mkt.id) it.copy(buildProgress = 1f, isComplete = true) else it },
+            playerKingdom = state.playerKingdom.copy(
+                resources = state.playerKingdom.resources.copy(gold = 500)
+            )
+        )
+        val goldBeforeMarket = state.playerKingdom.resources.gold
+        state = wm.buildingManager.updateBuildings(state, GameConfig.MARKET_GOLD_TICK_SEC + 0.5f, wm.chunkManager)
+        assertEquals(goldBeforeMarket + GameConfig.MARKET_GOLD_PER_LEVEL, state.playerKingdom.resources.gold)
+
+        // 7. Moshi save/restore preserves landParcels, settlements, MARKET, and SETTLEMENT_CENTER
+        val moshi = com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+        val adapter = moshi.adapter(com.example.game.model.GameState::class.java)
+        val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(state)))!!
+        assertEquals(state.landParcels.size, restored.landParcels.size)
+        assertEquals(1, restored.playerKingdom.settlements.size)
+        assertEquals(1, restored.playerKingdom.settlements.first().expandedTerritories.size)
+        assertTrue(restored.buildings.any { it.type == BuildingType.SETTLEMENT_CENTER })
+        assertTrue(restored.buildings.any { it.type == BuildingType.MARKET })
+
+        // 8. Destroying SETTLEMENT_CENTER releases the settlement & parcel WITHOUT defeating the main kingdom
+        val afterCenterKilled = wm.combatManager.updateCombat(
+            state.copy(
+                buildings = state.buildings.map { if (it.id == stlCenter.id) it.copy(hp = 0f) else it }
+            ),
+            0.1f
+        )
+        assertFalse("Losing a Settlement Center must NOT defeat the main kingdom", afterCenterKilled.playerKingdom.defeated)
+        assertEquals(com.example.game.model.MatchOutcome.ONGOING, afterCenterKilled.outcome)
+        assertTrue(afterCenterKilled.playerKingdom.settlements.isEmpty())
+        assertEquals(null, afterCenterKilled.landParcels.first { it.id == goldParcel.id }.ownerFaction)
+    }
 }

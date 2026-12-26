@@ -307,6 +307,9 @@ class CombatManager(
         var enemyRes = state.enemyKingdom.resources
         var playerDefeated = state.playerKingdom.defeated
         var enemyDefeated = state.enemyKingdom.defeated
+        var playerSettlements = state.playerKingdom.settlements
+        var enemySettlements = state.enemyKingdom.settlements
+        var updatedParcels = state.landParcels
         var statusMsg = state.statusMessageAr
 
         destroyedBuildings.forEach { db ->
@@ -324,13 +327,40 @@ class CombatManager(
             if (db.type == BuildingType.HOUSE && db.faction == Faction.PLAYER) {
                 statusMsg = "دُمّر منزل! انخفض الحد السكاني دون فقدان وحداتك الحالية"
             }
+            if (db.type == BuildingType.SETTLEMENT_CENTER) {
+                if (db.faction == Faction.PLAYER) {
+                    val lostSettlement = playerSettlements.find { it.centerBuildingId == db.id }
+                    playerSettlements = playerSettlements.map { s ->
+                        if (s.centerBuildingId == db.id) s.copy(centerBuildingId = null) else s
+                    }
+                    if (lostSettlement != null) {
+                        updatedParcels = updatedParcels.map { p ->
+                            if (p.settlementId == lostSettlement.id) p.copy(ownerFaction = null, settlementId = null) else p
+                        }
+                        playerSettlements = playerSettlements.filterNot { it.id == lostSettlement.id }
+                    }
+                    statusMsg = "سقط مركز استيطاني! تم تحرير المنطقة وأصبحت متاحة للاستحواذ"
+                } else {
+                    val lostSettlement = enemySettlements.find { it.centerBuildingId == db.id }
+                    enemySettlements = enemySettlements.map { s ->
+                        if (s.centerBuildingId == db.id) s.copy(centerBuildingId = null) else s
+                    }
+                    if (lostSettlement != null) {
+                        updatedParcels = updatedParcels.map { p ->
+                            if (p.settlementId == lostSettlement.id) p.copy(ownerFaction = null, settlementId = null) else p
+                        }
+                        enemySettlements = enemySettlements.filterNot { it.id == lostSettlement.id }
+                    }
+                    statusMsg = "دُمّر مركز استيطاني للعدو! أصبحت أرض الموارد متاحة للاستحواذ"
+                }
+            }
             if (db.type == BuildingType.TOWN_CENTER) {
                 if (db.faction == Faction.PLAYER) {
                     playerDefeated = true
-                    statusMsg = "سقط المركز المدني لمملكتك! تم تعطيل الحماية"
+                    statusMsg = "سقط المركز الرئيسي لمملكتك! تم تعطيل الحماية"
                 } else {
                     enemyDefeated = true
-                    statusMsg = "انتصار! تم تدمير المركز المدني للعدو وتعطيل حمايته"
+                    statusMsg = "انتصار! تم تدمير المركز الرئيسي للعدو وتعطيل حمايته"
                 }
             }
         }
@@ -362,11 +392,22 @@ class CombatManager(
         var next = state.copy(
             units = aliveUnits,
             buildings = aliveBuildings,
+            landParcels = updatedParcels,
             projectiles = remainingProjectiles,
             effects = activeEffects.takeLast(60),
             nextEntitySeq = seq,
-            playerKingdom = state.playerKingdom.copy(resources = playerRes, defeated = playerDefeated, populationCap = playerPopCap),
-            enemyKingdom = state.enemyKingdom.copy(resources = enemyRes, defeated = enemyDefeated, populationCap = enemyPopCap),
+            playerKingdom = state.playerKingdom.copy(
+                resources = playerRes,
+                defeated = playerDefeated,
+                populationCap = playerPopCap,
+                settlements = playerSettlements
+            ),
+            enemyKingdom = state.enemyKingdom.copy(
+                resources = enemyRes,
+                defeated = enemyDefeated,
+                populationCap = enemyPopCap,
+                settlements = enemySettlements
+            ),
             outcome = outcome,
             statusMessageAr = statusMsg,
             playerRoc = state.playerRoc.copy(loadedUnitIds = state.playerRoc.loadedUnitIds.filter { it in aliveIds }),

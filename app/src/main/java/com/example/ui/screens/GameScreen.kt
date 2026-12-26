@@ -57,8 +57,12 @@ import com.example.ui.components.SaveLoadPanel
 import com.example.ui.components.SettingsPanel
 import com.example.ui.components.TopResourceHud
 import com.example.ui.components.WorldCanvas
+import com.example.ui.components.renderers.UnitPortrait
 import com.example.ui.theme.BrightGold
+import com.example.ui.theme.BronzeBevel
 import com.example.ui.theme.BronzeEdge
+import com.example.ui.theme.CarvedStoneDark
+import com.example.ui.theme.CarvedStoneMid
 import com.example.ui.theme.CrimsonEnemy
 import com.example.ui.theme.EmeraldPeace
 import com.example.ui.theme.FogUnexplored
@@ -218,9 +222,9 @@ fun GameScreen(
                     uiState.toastAr?.let { msg ->
                         Surface(
                             onClick = { viewModel.dismissToast() },
-                            color = ObsidianPanel,
+                            color = CarvedStoneDark.copy(alpha = 0.94f),
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, BronzeEdge.copy(alpha = 0.7f))
+                            border = BorderStroke(1.2.dp, BronzeBevel.copy(alpha = 0.8f))
                         ) {
                             Text(
                                 msg,
@@ -228,6 +232,31 @@ fun GameScreen(
                                 color = BrightGold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
+                        }
+                    }
+                }
+
+                // Quick Settlement switcher pills (appear once player founds external settlements)
+                if (gameState.playerKingdom.settlements.isNotEmpty() && uiState.activePanel == ActivePanel.NONE) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.Start)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        gameState.playerKingdom.settlements.forEach { s ->
+                            val isSelected = s.id == uiState.selectedSettlementId
+                            Surface(
+                                onClick = { viewModel.focusSettlement(s.id) },
+                                color = if (isSelected) CarvedStoneMid else CarvedStoneDark.copy(alpha = 0.90f),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.2.dp, if (isSelected) BrightGold else BronzeEdge),
+                                modifier = Modifier.height(48.dp).testTag("settlement_chip_${s.id}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                    Text(s.nameAr, style = MaterialTheme.typography.labelSmall, color = if (isSelected) BrightGold else ParchmentText)
+                                }
+                            }
                         }
                     }
                 }
@@ -250,6 +279,7 @@ fun GameScreen(
                 onOpenBuild = { viewModel.setPanel(ActivePanel.BUILD) },
                 onPlantTree = { viewModel.setCommandMode(CommandMode.PLANT_TREE) },
                 onBuyTerritory = { viewModel.setCommandMode(CommandMode.BUY_TERRITORY) },
+                onBuyRemoteLand = { viewModel.setCommandMode(CommandMode.BUY_REMOTE_LAND) },
                 onOpenResearch = { viewModel.setPanel(ActivePanel.RESEARCH) },
                 onOpenRoc = { viewModel.setPanel(ActivePanel.ROC) },
                 onSelectAllMilitary = { viewModel.selectAllMilitary() },
@@ -280,6 +310,7 @@ fun GameScreen(
                             onOpenRocPanel = { viewModel.setPanel(ActivePanel.ROC) },
                             onSetRallyPoint = { viewModel.startRallyPointPlacement(selectedBuilding.id) },
                             onClearRallyPoint = { viewModel.clearRallyPoint(selectedBuilding.id) },
+                            onExpandSettlement = { stlId -> viewModel.startSettlementExpansion(stlId) },
                             onClose = { viewModel.clearSelection() }
                         )
                         selectedResourceNode != null -> ResourceSiteInfoCard(
@@ -346,26 +377,45 @@ fun GameScreen(
                             }
                         }
                         uiState.selectedUnitIds.isNotEmpty() -> {
-                            val hasMilitary = gameState.units.any { it.id in uiState.selectedUnitIds && it.type.isMilitary }
+                            val selectedUnits = gameState.units.filter { it.id in uiState.selectedUnitIds }
+                            val hasMilitary = selectedUnits.any { it.type.isMilitary }
+                            val leadUnit = selectedUnits.firstOrNull()
                             Surface(
-                                color = ObsidianPanel,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, BronzeEdge),
+                                color = CarvedStoneDark.copy(alpha = 0.96f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.8.dp, BronzeBevel),
                                 modifier = Modifier
-                                    .widthIn(max = 360.dp)
+                                    .widthIn(max = 365.dp)
                                     .padding(4.dp)
                             ) {
                                 Column(
                                     modifier = Modifier
                                         .padding(8.dp)
                                         .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Text(
-                                        "المحدد: ${uiState.selectedUnitIds.size} وحدة" + if (hasMilitary) " (أوامر عسكرية)" else " (عمال)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = BrightGold
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (leadUnit != null) {
+                                            UnitPortrait(unitType = leadUnit.type, faction = leadUnit.faction, size = 46.dp)
+                                        }
+                                        Column {
+                                            Text(
+                                                "المحدد: ${uiState.selectedUnitIds.size} وحدة" + if (hasMilitary) " (أوامر عسكرية)" else " (عمال)",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = BrightGold
+                                            )
+                                            if (leadUnit != null) {
+                                                Text(
+                                                    "${leadUnit.type.labelAr} • الصحة ${leadUnit.hp.toInt()}/${leadUnit.maxHp.toInt()}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = ParchmentText
+                                                )
+                                            }
+                                        }
+                                    }
                                     if (!hasMilitary) {
                                         Text(
                                             "انقر على الأرض للتحرك، المورد للجمع، أو مبنى متضرر للإصلاح",

@@ -51,13 +51,23 @@ enum class HistoricalAge(val labelAr: String, val order: Int, val implementedInP
 }
 
 enum class BuildingType(val labelAr: String) {
-    TOWN_CENTER("المركز المدني"),
+    TOWN_CENTER("المركز الرئيسي"),
+    SETTLEMENT_CENTER("مركز استيطاني"),
     HOUSE("منزل"),
     STORAGE("مخزن موارد"),
+    MARKET("السوق"),
     FARM("مزرعة"),
     BARRACKS("ثكنة عسكرية"),
     TOWER("برج دفاعي"),
     ROC_NEST("عش الرخ")
+}
+
+enum class ResourceZoneType(val labelAr: String) {
+    GOLD_RICH("أرض غنية بالذهب"),
+    FOREST_RICH("أرض غنية بالغابات"),
+    STONE_RICH("أرض غنية بالحجر"),
+    FERTILE_FARM("أرض زراعية خصبة"),
+    STANDARD("أرض عادية للبناء")
 }
 
 enum class UnitType(val labelAr: String, val isMilitary: Boolean) {
@@ -384,12 +394,46 @@ data class Territory(
 }
 
 @JsonClass(generateAdapter = true)
+data class LandParcel(
+    val id: String,
+    val zoneType: ResourceZoneType = ResourceZoneType.STANDARD,
+    val centerX: Float,
+    val centerY: Float,
+    val radius: Float,
+    val priceGold: Int,
+    val ownerFaction: Faction? = null,
+    val settlementId: String? = null
+) {
+    fun contains(x: Float, y: Float): Boolean {
+        val dx = x - centerX
+        val dy = y - centerY
+        return (dx * dx + dy * dy) <= radius * radius
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class Settlement(
+    val id: String,
+    val nameAr: String,
+    val faction: Faction,
+    val centerBuildingId: String? = null,
+    val baseTerritory: Territory,
+    val expandedTerritories: List<Territory> = emptyList(),
+    val purchasesCount: Int = 0
+) {
+    fun allTerritories(): List<Territory> = listOf(baseTerritory) + expandedTerritories
+    fun containsPoint(x: Float, y: Float): Boolean =
+        baseTerritory.contains(x, y) || expandedTerritories.any { it.contains(x, y) }
+}
+
+@JsonClass(generateAdapter = true)
 data class KingdomState(
     val faction: Faction,
     val age: HistoricalAge = HistoricalAge.ANCIENT,
     val resources: ResourceAmounts,
     val territory: Territory,
     val purchasedTerritories: List<Territory> = emptyList(),
+    val settlements: List<Settlement> = emptyList(),
     val purchasesCount: Int = 0,
     val peaceWarState: PeaceWarState = PeaceWarState.PEACE,
     val warDeclaredBySelf: Boolean = false,
@@ -401,9 +445,12 @@ data class KingdomState(
     val defeated: Boolean = false
 ) {
     fun researchLevel(type: ResearchType): Int = researchLevels[type] ?: 0
-    fun allTerritories(): List<Territory> = listOf(territory) + purchasedTerritories
+    fun allTerritories(): List<Territory> =
+        listOf(territory) + purchasedTerritories + settlements.flatMap { it.allTerritories() }
     fun containsPoint(x: Float, y: Float): Boolean =
-        territory.contains(x, y) || purchasedTerritories.any { it.contains(x, y) }
+        territory.contains(x, y) ||
+            purchasedTerritories.any { it.contains(x, y) } ||
+            settlements.any { it.containsPoint(x, y) }
 }
 
 @JsonClass(generateAdapter = true)
@@ -471,6 +518,7 @@ data class GameState(
     val buildings: List<Building> = emptyList(),
     val units: List<UnitEntity> = emptyList(),
     val resourceNodes: List<ResourceNode> = emptyList(),
+    val landParcels: List<LandParcel> = emptyList(),
     val playerRoc: RocState,
     val enemyRoc: RocState,
     val projectiles: List<Projectile> = emptyList(),
@@ -478,6 +526,7 @@ data class GameState(
     val aiState: AIState = AIState(),
     val modifiedChunks: List<ChunkSnapshot> = emptyList(),
     val nextEntitySeq: Int = 1,
+    val marketGoldTimer: Float = 0f,
     val statusMessageAr: String = "ابدأ بتوسيع مملكتك وتطوير طائر الرخ",
     val outcome: MatchOutcome = MatchOutcome.ONGOING,
     val settings: GraphicsSettings = GraphicsSettings()
@@ -504,6 +553,7 @@ enum class CommandMode {
     ORDER_GROUP_ATTACK,
     ORDER_GUARD_LOCATION,
     BUY_TERRITORY,
+    BUY_REMOTE_LAND,
     SET_RALLY_POINT,
     PLANT_TREE
 }

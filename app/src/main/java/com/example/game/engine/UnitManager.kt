@@ -343,7 +343,9 @@ class UnitManager(
         val candidates = buildings
             .filter {
                 it.faction == faction && it.isComplete &&
-                    (it.type == BuildingType.STORAGE || it.type == BuildingType.TOWN_CENTER)
+                    (it.type == BuildingType.STORAGE ||
+                        it.type == BuildingType.TOWN_CENTER ||
+                        it.type == BuildingType.SETTLEMENT_CENTER)
             }
             .sortedBy {
                 val dx = it.centerX - x

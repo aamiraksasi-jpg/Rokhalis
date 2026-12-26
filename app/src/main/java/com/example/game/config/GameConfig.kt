@@ -5,6 +5,7 @@ import com.example.game.model.GameDifficulty
 import com.example.game.model.ResearchType
 import com.example.game.model.ResourceAmounts
 import com.example.game.model.ResourceType
+import com.example.game.model.ResourceZoneType
 import com.example.game.model.UnitType
 
 object GameConfig {
@@ -20,7 +21,22 @@ object GameConfig {
     // Territory & Peace/War Rules
     const val INITIAL_TERRITORY_RADIUS = 12.5f
     const val PURCHASED_TERRITORY_RADIUS = 8.5f
+    const val REMOTE_SETTLEMENT_RADIUS = 9.5f
+    const val SETTLEMENT_EXPANSION_RADIUS = 7.5f
     val TERRITORY_EXPANSION_PRICES_GOLD = listOf(500, 1000, 2000, 4000, 8000)
+
+    // Configurable base prices for purchasable resource-rich land parcels
+    val LAND_PARCEL_BASE_PRICE_GOLD: Map<ResourceZoneType, Int> = mapOf(
+        ResourceZoneType.STANDARD to 350,
+        ResourceZoneType.FERTILE_FARM to 450,
+        ResourceZoneType.FOREST_RICH to 500,
+        ResourceZoneType.STONE_RICH to 550,
+        ResourceZoneType.GOLD_RICH to 750
+    )
+
+    // Passive Market trade income
+    const val MARKET_GOLD_TICK_SEC = 10.0f
+    const val MARKET_GOLD_PER_LEVEL = 12
     const val PEACE_COMBAT_COOLDOWN_SEC = 5.0f
     const val MIN_WAR_DURATION_SEC = 10.0f
     const val STORAGE_DESTRUCTION_LOSS_RATIO = 0.25f
@@ -203,6 +219,26 @@ object GameConfig {
             maxHp = 680f,
             visionRadius = 10f,
             upgradeBaseCost = ResourceAmounts(wood = 100, stone = 80, gold = 80)
+        ),
+        BuildingType.MARKET to BuildingDef(
+            type = BuildingType.MARKET,
+            sizeTiles = 3,
+            cost = ResourceAmounts(wood = 110, stone = 75, gold = 45),
+            buildTimeSec = 10f,
+            maxHp = 460f,
+            visionRadius = 8f,
+            upgradeBaseCost = ResourceAmounts(wood = 90, stone = 70, gold = 70)
+        ),
+        BuildingType.SETTLEMENT_CENTER to BuildingDef(
+            type = BuildingType.SETTLEMENT_CENTER,
+            sizeTiles = 3,
+            cost = ResourceAmounts(wood = 140, stone = 100, gold = 50),
+            buildTimeSec = 14f,
+            maxHp = 880f,
+            visionRadius = 12f,
+            populationBonus = 6,
+            canTrain = listOf(UnitType.WORKER),
+            upgradeBaseCost = ResourceAmounts(wood = 110, stone = 95, gold = 65)
         )
     )
 

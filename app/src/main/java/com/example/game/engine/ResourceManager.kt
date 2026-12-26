@@ -21,6 +21,7 @@ class ResourceManager {
         state.buildings.filter { it.faction == faction && it.isComplete }.forEach { b ->
             when (b.type) {
                 BuildingType.TOWN_CENTER -> cap += GameConfig.BASE_TC_STORAGE_CAPACITY * b.level
+                BuildingType.SETTLEMENT_CENTER -> cap += (GameConfig.BASE_TC_STORAGE_CAPACITY * 0.65f).toInt() * b.level
                 BuildingType.STORAGE -> {
                     val idx = (b.level - 1).coerceIn(0, GameConfig.STORAGE_CAPACITY_BY_LEVEL.lastIndex)
                     cap += GameConfig.STORAGE_CAPACITY_BY_LEVEL[idx]
