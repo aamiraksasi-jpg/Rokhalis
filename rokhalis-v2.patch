@@ -1,22 +1,3 @@
-From 03a451808d56beb349db6dac6ace80ed15172295 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Sun, 27 Dec 2026 13:22:09 +0100
-Subject: [PATCH] Bigger map, stronger enemy AI, textured terrain and buildings
-
-Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01LKPkwEqh8yxmw3kMD4rQJ6
----
- .../com/example/game/config/GameConfig.kt     | 28 ++++-----
- .../java/com/example/game/engine/AIManager.kt | 29 ++++++---
- .../example/game/engine/PathfindingManager.kt |  2 +-
- .../game/engine/SettlementInitializer.kt      | 14 ++---
- .../example/game/engine/TerrainGenerator.kt   | 14 ++---
- .../example/game/engine/TerritoryManager.kt   |  2 +-
- .../com/example/ui/components/HudPanels.kt    |  6 +-
- .../components/renderers/BuildingRenderer.kt  | 43 ++++++++++++-
- .../renderers/EnvironmentRenderer.kt          | 61 +++++++++++++------
- 9 files changed, 135 insertions(+), 64 deletions(-)
-
 diff --git a/app/src/main/java/com/example/game/config/GameConfig.kt b/app/src/main/java/com/example/game/config/GameConfig.kt
 index 3afc3bd..4b20167 100644
 --- a/app/src/main/java/com/example/game/config/GameConfig.kt
@@ -83,10 +64,30 @@ index 3afc3bd..4b20167 100644
      )
  }
 diff --git a/app/src/main/java/com/example/game/engine/AIManager.kt b/app/src/main/java/com/example/game/engine/AIManager.kt
-index 02f1b6a..1918032 100644
+index 02f1b6a..6d06706 100644
 --- a/app/src/main/java/com/example/game/engine/AIManager.kt
 +++ b/app/src/main/java/com/example/game/engine/AIManager.kt
-@@ -117,6 +117,9 @@ class AIManager(
+@@ -45,6 +45,19 @@ class AIManager(
+         params: GameConfig.AIDifficultyParams
+     ): GameState {
+         var next = state
++        val income = (14 * params.gatherBonus).toInt()
++        val stock = next.enemyKingdom.resources
++        next = next.copy(
++            enemyKingdom = next.enemyKingdom.copy(
++                resources = stock.copy(
++                    food = stock.food + income,
++                    wood = stock.wood + income,
++                    stone = stock.stone + income / 2,
++                    iron = stock.iron + income / 2,
++                    gold = stock.gold + income / 2
++                )
++            )
++        )
+         val home = next.enemyKingdom.territory
+         val eBuildings = next.buildings.filter { it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID }
+         val eUnits = next.units.filter { it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID }
+@@ -117,6 +130,9 @@ class AIManager(
          else if (popUsed >= next.enemyKingdom.populationCap - 2 && houses < 4) tryBuildNearHome(BuildingType.HOUSE, -5, -4)
          else if (barracks == null) tryBuildNearHome(BuildingType.BARRACKS, -5, 2)
          else if (tower < 1) tryBuildNearHome(BuildingType.TOWER, -8, -1)
@@ -96,7 +97,7 @@ index 02f1b6a..1918032 100644
          else if (nest == null) tryBuildNearHome(BuildingType.ROC_NEST, 4, 4)
          else if (farms < 2) tryBuildNearHome(BuildingType.FARM, 5, 1)
  
-@@ -125,15 +128,17 @@ class AIManager(
+@@ -125,15 +141,17 @@ class AIManager(
          if (tc != null && tc.trainingQueue.isEmpty() && workerCount < params.maxWorkers) {
              next = buildingManager.queueUnitTraining(next, Faction.ENEMY, tc.id, UnitType.WORKER)
          }
@@ -119,7 +120,7 @@ index 02f1b6a..1918032 100644
          }
  
          // 4. Periodic research & Roc upgrades
-@@ -150,7 +155,7 @@ class AIManager(
+@@ -150,7 +168,7 @@ class AIManager(
                  home.contains(it.x, it.y)
          }
          if (invaders.isNotEmpty()) {
@@ -128,9 +129,59 @@ index 02f1b6a..1918032 100644
              val defenderIds = next.units.filter {
                  it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID &&
                      it.type.isMilitary &&
-@@ -179,14 +184,18 @@ class AIManager(
+@@ -178,15 +196,68 @@ class AIManager(
+         val enemyMilitary = next.units.filter { it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID && it.type.isMilitary }
          val hasReadyNest = eBuildings.any { it.type == BuildingType.ROC_NEST && it.isComplete }
  
++        if (!next.playerKingdom.defeated &&
++            next.playerKingdom.peaceWarState == PeaceWarState.PEACE &&
++            next.elapsedTime >= params.attackIntervalSec * 2.5f &&
++            next.elapsedTime >= next.aiState.nextAttackAt &&
++            !next.aiState.isAttacking &&
++            hasReadyNest &&
++            enemyMilitary.size >= params.minArmyBeforeWar
++        ) {
++            next = peaceWarManager.declareWar(next, Faction.ENEMY)
++        }
++
++        // Landed raiders pick targets by priority: soldiers, towers, barracks, then the rest
++        if (next.playerKingdom.peaceWarState != PeaceWarState.PEACE) {
++            val base = next.playerKingdom.territory
++            val soldiers = next.units.filter {
++                it.faction == Faction.PLAYER && it.type.isMilitary &&
++                    it.activity != UnitActivity.LOADED_IN_ROC && base.contains(it.x, it.y)
++            }
++            val structures = next.buildings.filter {
++                it.faction == Faction.PLAYER && base.contains(it.centerX, it.centerY) &&
++                    it.type != BuildingType.FARM
++            }
++            next = next.copy(
++                units = next.units.map { u ->
++                    val raider = u.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID && u.type.isMilitary &&
++                        u.activity == UnitActivity.IDLE && base.contains(u.x, u.y)
++                    if (!raider) return@map u
++                    val soldier = soldiers.filter { hypot(it.x - u.x, it.y - u.y) < 9f }
++                        .minByOrNull { hypot(it.x - u.x, it.y - u.y) }
++                    val building = structures.minByOrNull {
++                        val rank = when (it.type) {
++                            BuildingType.TOWER -> 0f
++                            BuildingType.BARRACKS -> 6f
++                            else -> 14f
++                        }
++                        rank + hypot(it.centerX - u.x, it.centerY - u.y)
++                    }
++                    val id = soldier?.id ?: building?.id ?: return@map u
++                    u.copy(
++                        activity = UnitActivity.ATTACKING,
++                        targetEntityId = id,
++                        targetX = soldier?.x ?: building?.centerX,
++                        targetY = soldier?.y ?: building?.centerY,
++                        path = emptyList()
++                    )
++                }
++            )
++        }
++
          if (next.elapsedTime >= next.aiState.nextAttackAt &&
 -            enemyMilitary.size >= params.minArmyBeforeWar &&
 +            enemyMilitary.size >= params.minArmyBeforeWar + (next.aiState.waveCounter * 2).coerceAtMost(14) &&
@@ -149,7 +200,7 @@ index 02f1b6a..1918032 100644
              val dropX = when {
                  targetSettlement != null -> targetSettlement.baseTerritory.centerX.coerceIn(4f, next.worldWidth - 4f)
                  playerProtected -> (pHome.centerX + pHome.radius + 1.5f).coerceIn(4f, next.worldWidth - 4f)
-@@ -294,7 +303,7 @@ class AIManager(
+@@ -294,7 +365,7 @@ class AIManager(
                      next = tryPlaceInSettlement(next, chunks, kId, BuildingType.HOUSE, sx - 4, sy - 3, sx, sy)
                  } else if (localStorage < 1 && next.enemyKingdom.resources.wood >= 60) {
                      next = tryPlaceInSettlement(next, chunks, kId, BuildingType.STORAGE, sx + 3, sy - 3, sx, sy)
@@ -158,7 +209,7 @@ index 02f1b6a..1918032 100644
                      next = tryPlaceInSettlement(next, chunks, kId, BuildingType.TOWER, sx + 4, sy + 2, sx, sy)
                  } else if (localBarracks == null && next.enemyKingdom.resources.wood >= 100 && next.enemyKingdom.resources.stone >= 60) {
                      next = tryPlaceInSettlement(next, chunks, kId, BuildingType.BARRACKS, sx - 4, sy + 2, sx, sy)
-@@ -312,7 +321,7 @@ class AIManager(
+@@ -312,7 +383,7 @@ class AIManager(
                      it.effectiveKingdomId == kId && it.type.isMilitary &&
                          hypot(it.x - sx, it.y - sy) <= stl.baseTerritory.radius + 4f
                  }
@@ -265,10 +316,209 @@ index 3bb656d..7ed6489 100644
 +        territory.copy(radius = (territory.radius + bonusRadius).coerceAtMost(36f))
  }
 diff --git a/app/src/main/java/com/example/ui/components/HudPanels.kt b/app/src/main/java/com/example/ui/components/HudPanels.kt
-index 06f72dd..cb59e4b 100644
+index 06f72dd..6c5f592 100644
 --- a/app/src/main/java/com/example/ui/components/HudPanels.kt
 +++ b/app/src/main/java/com/example/ui/components/HudPanels.kt
-@@ -323,8 +323,8 @@ fun MinimapPanel(
+@@ -145,139 +145,51 @@ fun TopResourceHud(
+         PeaceWarState.RETURNING_TO_PEACE -> AmberReturning
+     }
+ 
+-    Surface(
+-        color = CarvedStoneDark.copy(alpha = 0.94f),
+-        shape = RoundedCornerShape(10.dp),
+-        border = BorderStroke(1.8.dp, BronzeBevel),
+-        modifier = modifier.fillMaxWidth()
++    Row(
++        modifier = modifier.horizontalScroll(rememberScrollState()),
++        verticalAlignment = Alignment.CenterVertically,
++        horizontalArrangement = Arrangement.spacedBy(10.dp)
+     ) {
+-        Column(
+-            modifier = Modifier
+-                .fillMaxWidth()
+-                .padding(horizontal = 8.dp, vertical = 4.dp),
+-            verticalArrangement = Arrangement.spacedBy(2.dp)
+-        ) {
+-            Row(
+-                modifier = Modifier
+-                    .fillMaxWidth()
+-                    .horizontalScroll(rememberScrollState()),
+-                verticalAlignment = Alignment.CenterVertically,
+-                horizontalArrangement = Arrangement.SpaceBetween
+-            ) {
+-                // 7 Resources + Storage Capacity + Population
+-                Row(
+-                    verticalAlignment = Alignment.CenterVertically,
+-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+-                ) {
+-                    ResourceBadge("🌾", "${res.food}", BrightGold)
+-                    ResourceBadge("🪵", "${res.wood}", Color(0xFFD7A86E))
+-                    ResourceBadge("🪨", "${res.stone}", Color(0xFFCFD8DC))
+-                    ResourceBadge("⚔", "${res.iron}", Color(0xFFB0BEC5))
+-                    ResourceBadge("🟠", "${res.copper}", Color(0xFFF2A66B))
+-                    ResourceBadge("⬛", "${res.coal}", Color(0xFF9EA7B3))
+-                    ResourceBadge("🪙", "${res.gold}", RoyalGold)
+-                    Surface(color = SlateSurface, shape = RoundedCornerShape(8.dp)) {
+-                        Text(
+-                            "سعة: $storageCap",
+-                            style = MaterialTheme.typography.labelSmall,
+-                            color = MutedSand,
+-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+-                        )
+-                    }
+-                    Surface(color = SlateSurface, shape = RoundedCornerShape(8.dp)) {
+-                        Row(
+-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+-                            verticalAlignment = Alignment.CenterVertically,
+-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+-                        ) {
+-                            Icon(Icons.Default.Group, contentDescription = "السكان", tint = LapisGlow, modifier = Modifier.size(14.dp))
+-                            Text("$popUsed/${gameState.playerKingdom.populationCap}", style = MaterialTheme.typography.labelSmall, color = ParchmentText)
+-                        }
+-                    }
+-                }
+-            }
+-
+-            // Explicit Peace / War / Returning_to_Peace Status & Quick Toggle
+-            Row(
+-                modifier = Modifier.fillMaxWidth(),
+-                verticalAlignment = Alignment.CenterVertically,
+-                horizontalArrangement = Arrangement.SpaceBetween
+-            ) {
+-                Surface(
+-                    onClick = {
+-                        when (peaceState) {
+-                            PeaceWarState.PEACE -> onDeclareWar()
+-                            PeaceWarState.WAR -> onRequestPeace()
+-                            PeaceWarState.RETURNING_TO_PEACE -> onRequestPeace()
+-                        }
+-                    },
+-                    color = statusColor.copy(alpha = 0.22f),
+-                    shape = RoundedCornerShape(10.dp),
+-                    border = BorderStroke(1.dp, statusColor),
+-                    modifier = Modifier.testTag("peace_war_toggle_btn")
+-                ) {
+-                    Row(
+-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+-                        verticalAlignment = Alignment.CenterVertically,
+-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+-                    ) {
+-                        Icon(
+-                            if (peaceState == PeaceWarState.WAR) Icons.Default.Warning else Icons.Default.Security,
+-                            contentDescription = null,
+-                            tint = statusColor,
+-                            modifier = Modifier.size(14.dp)
+-                        )
+-                        val label = when {
+-                            peaceState == PeaceWarState.PEACE -> "محمية (سلام) • إعلان الحرب"
+-                            peaceState == PeaceWarState.WAR && peaceCooldownSec > 0 -> "تحذير: المملكة مكشوفة! • هدنة بعد ${peaceCooldownSec}ث"
+-                            peaceState == PeaceWarState.WAR -> "تحذير: المملكة مكشوفة! (حرب) • طلب سلام"
+-                            peaceState == PeaceWarState.RETURNING_TO_PEACE -> {
+-                                val parts = buildList {
+-                                    if (outsideMilitaryCount > 0) add("$outsideMilitaryCount بالخارج")
+-                                    if (peaceCooldownSec > 0) add("${peaceCooldownSec}ث")
+-                                }
+-                                if (parts.isNotEmpty()) "عودة للحماية (${parts.joinToString(" • ")})" else "جاري استعادة الحماية..."
+-                            }
+-                            else -> peaceState.labelAr
+-                        }
+-                        Text(label, style = MaterialTheme.typography.labelSmall, color = statusColor, fontWeight = FontWeight.Bold)
+-                    }
+-                }
+-
+-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+-                    // Speed toggle
+-                    Surface(
+-                        onClick = onToggleSpeed,
+-                        color = SlateSurface,
+-                        shape = RoundedCornerShape(8.dp),
+-                        modifier = Modifier.testTag("speed_toggle_btn")
+-                    ) {
+-                        Row(
+-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+-                            verticalAlignment = Alignment.CenterVertically
+-                        ) {
+-                            Icon(Icons.Default.FastForward, contentDescription = "سرعة اللعبة", tint = BrightGold, modifier = Modifier.size(15.dp))
+-                            Text("${simSpeed}x", style = MaterialTheme.typography.labelSmall, color = BrightGold)
+-                        }
+-                    }
++        ResourceBadge("🌾", "${res.food}", BrightGold)
++        ResourceBadge("🪵", "${res.wood}", Color(0xFFD7A86E))
++        ResourceBadge("🪨", "${res.stone}", Color(0xFFCFD8DC))
++        ResourceBadge("⚔", "${res.iron}", Color(0xFFB0BEC5))
++        ResourceBadge("🟠", "${res.copper}", Color(0xFFF2A66B))
++        ResourceBadge("⬛", "${res.coal}", Color(0xFF9EA7B3))
++        ResourceBadge("🪙", "${res.gold}", RoyalGold)
++        ResourceBadge("👥", "$popUsed/${gameState.playerKingdom.populationCap}", ParchmentText)
+ 
+-                    IconButton(onClick = onToggleSound, modifier = Modifier.testTag("sound_toggle_btn")) {
+-                        Icon(
+-                            if (gameState.settings.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+-                            contentDescription = if (gameState.settings.soundEnabled) "كتم الصوت" else "تشغيل الصوت",
+-                            tint = if (gameState.settings.soundEnabled) BrightGold else MutedSand
+-                        )
+-                    }
+-
+-                    IconButton(onClick = onPause, modifier = Modifier.testTag("pause_button")) {
+-                        Icon(
+-                            if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+-                            contentDescription = "إيقاف مؤقت",
+-                            tint = ParchmentText
+-                        )
+-                    }
+-                }
+-            }
++        // Shield colour shows the state: green = peace, red = war, amber = returning
++        IconButton(
++            onClick = { if (peaceState == PeaceWarState.PEACE) onDeclareWar() else onRequestPeace() },
++            modifier = Modifier.testTag("peace_war_toggle_btn")
++        ) {
++            Icon(
++                if (peaceState == PeaceWarState.WAR) Icons.Default.Warning else Icons.Default.Security,
++                contentDescription = peaceState.labelAr,
++                tint = statusColor
++            )
++        }
++        Row(
++            modifier = Modifier.clickable { onToggleSpeed() }.padding(6.dp).testTag("speed_toggle_btn"),
++            verticalAlignment = Alignment.CenterVertically
++        ) {
++            Icon(Icons.Default.FastForward, contentDescription = "سرعة اللعبة", tint = BrightGold, modifier = Modifier.size(18.dp))
++            Text("${simSpeed}x", style = MaterialTheme.typography.labelSmall, color = BrightGold)
++        }
++        IconButton(onClick = onToggleSound, modifier = Modifier.testTag("sound_toggle_btn")) {
++            Icon(
++                if (gameState.settings.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
++                contentDescription = "الصوت",
++                tint = if (gameState.settings.soundEnabled) BrightGold else MutedSand
++            )
++        }
++        IconButton(onClick = onPause, modifier = Modifier.testTag("pause_button")) {
++            Icon(
++                if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
++                contentDescription = "إيقاف مؤقت",
++                tint = ParchmentText
++            )
+         }
+     }
+ }
+@@ -286,7 +198,14 @@ fun TopResourceHud(
+ private fun ResourceBadge(icon: String, value: String, color: Color) {
+     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+         Text(icon, style = MaterialTheme.typography.labelSmall)
+-        Text(value, style = MaterialTheme.typography.labelLarge, color = color, fontWeight = FontWeight.Bold)
++        Text(
++            value,
++            style = MaterialTheme.typography.labelLarge.copy(
++                shadow = androidx.compose.ui.graphics.Shadow(Color.Black, Offset(1.5f, 1.5f), 4f)
++            ),
++            color = color,
++            fontWeight = FontWeight.Bold
++        )
+     }
+ }
+ 
+@@ -323,8 +242,8 @@ fun MinimapPanel(
              val sy = size.height / gameState.worldHeight
  
              // Sample terrain in steps of 2 tiles for ultra-fast mobile minimap drawing
@@ -279,7 +529,7 @@ index 06f72dd..cb59e4b 100644
                      if (chunkManager.getFog(tx, ty) == FogState.UNEXPLORED) continue
                      val col = when (chunkManager.getTerrain(tx, ty)) {
                          TerrainType.RIVER, TerrainType.LAKE -> WaterDeep
-@@ -332,7 +332,7 @@ fun MinimapPanel(
+@@ -332,7 +251,7 @@ fun MinimapPanel(
                          TerrainType.MOUNTAIN -> MountainBase
                          else -> GrassBase
                      }
@@ -288,6 +538,161 @@ index 06f72dd..cb59e4b 100644
                  }
              }
  
+@@ -453,42 +372,14 @@ fun IdleWorkersButton(
+     onClick: () -> Unit,
+     modifier: Modifier = Modifier
+ ) {
+-    val active = idleCount > 0
+-    val accent = if (active) BrightGold else MutedSand
+-    Surface(
+-        onClick = onClick,
+-        color = if (active) ObsidianPanel else ObsidianPanel.copy(alpha = 0.85f),
+-        shape = RoundedCornerShape(14.dp),
+-        border = BorderStroke(1.2.dp, if (active) BrightGold else BronzeEdge.copy(alpha = 0.55f)),
+-        modifier = modifier
+-            .height(48.dp)
+-            .testTag("idle_workers_btn")
++    val accent = if (idleCount > 0) BrightGold else MutedSand
++    Row(
++        modifier = modifier.clickable { onClick() }.padding(8.dp).testTag("idle_workers_btn"),
++        verticalAlignment = Alignment.CenterVertically,
++        horizontalArrangement = Arrangement.spacedBy(4.dp)
+     ) {
+-        Row(
+-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+-            verticalAlignment = Alignment.CenterVertically,
+-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+-        ) {
+-            Icon(Icons.Default.PersonSearch, contentDescription = "العمال غير النشطين", tint = accent, modifier = Modifier.size(18.dp))
+-            Text(
+-                "العمال غير النشطين",
+-                style = MaterialTheme.typography.labelLarge,
+-                color = if (active) ParchmentText else MutedSand,
+-                fontWeight = FontWeight.Bold
+-            )
+-            Surface(
+-                color = if (active) RoyalGold else SlateSurface,
+-                shape = CircleShape
+-            ) {
+-                Text(
+-                    "$idleCount",
+-                    style = MaterialTheme.typography.labelSmall,
+-                    color = if (active) ObsidianSolid else MutedSand,
+-                    fontWeight = FontWeight.Bold,
+-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+-                )
+-            }
+-        }
++        Icon(Icons.Default.PersonSearch, contentDescription = "العمال غير النشطين", tint = accent, modifier = Modifier.size(22.dp))
++        Text("$idleCount", style = MaterialTheme.typography.labelLarge, color = accent, fontWeight = FontWeight.Bold)
+     }
+ }
+ 
+@@ -505,30 +396,39 @@ fun BottomCommandBar(
+     onOpenMenu: () -> Unit,
+     modifier: Modifier = Modifier
+ ) {
+-    Surface(
+-        color = WalnutWoodDark.copy(alpha = 0.95f),
+-        shape = RoundedCornerShape(10.dp),
+-        border = BorderStroke(1.8.dp, BronzeBevel),
+-        modifier = modifier
++    val open = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
++    // Hides itself a few seconds after being opened
++    androidx.compose.runtime.LaunchedEffect(open.value) {
++        if (open.value) {
++            kotlinx.coroutines.delay(6000L)
++            open.value = false
++        }
++    }
++    fun closing(action: () -> Unit): () -> Unit = {
++        open.value = false
++        action()
++    }
++
++    Row(
++        modifier = modifier.horizontalScroll(rememberScrollState()),
++        horizontalArrangement = Arrangement.spacedBy(6.dp),
++        verticalAlignment = Alignment.CenterVertically
+     ) {
+-        Row(
+-            modifier = Modifier
+-                .horizontalScroll(rememberScrollState())
+-                .padding(horizontal = 6.dp, vertical = 4.dp),
+-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+-            verticalAlignment = Alignment.CenterVertically
+-        ) {
+-            CmdChip("بناء", Icons.Default.Build, RoyalGold, "cmd_build_btn", onOpenBuild)
+-            CmdChip("غرس شجر", Icons.Default.Park, EmeraldPeace, "cmd_plant_tree_btn", onPlantTree)
+-            CmdChip("المستوطنات", Icons.Default.Flag, BrightGold, "cmd_settlements_btn", onOpenSettlements)
+-            CmdChip("أبحاث", Icons.Default.Science, LapisGlow, "cmd_research_btn", onOpenResearch)
+-            CmdChip("الرخ", Icons.Default.FlightTakeoff, SkyRocGlow, "cmd_roc_btn") {
++        CmdChip("الأوامر", if (open.value) Icons.Default.Close else Icons.Default.Menu, BrightGold, "cmd_toggle_btn") {
++            open.value = !open.value
++        }
++        if (open.value) {
++            CmdChip("بناء", Icons.Default.Build, RoyalGold, "cmd_build_btn", closing(onOpenBuild))
++            CmdChip("غرس شجر", Icons.Default.Park, EmeraldPeace, "cmd_plant_tree_btn", closing(onPlantTree))
++            CmdChip("المستوطنات", Icons.Default.Flag, BrightGold, "cmd_settlements_btn", closing(onOpenSettlements))
++            CmdChip("أبحاث", Icons.Default.Science, LapisGlow, "cmd_research_btn", closing(onOpenResearch))
++            CmdChip("الرخ", Icons.Default.FlightTakeoff, SkyRocGlow, "cmd_roc_btn", closing {
+                 onFocusRoc()
+                 onOpenRoc()
+-            }
+-            CmdChip("الجيش", Icons.Default.Shield, CrimsonEnemy, "cmd_select_army_btn", onSelectAllMilitary)
+-            CmdChip("العمال", Icons.Default.Group, EmeraldPeace, "cmd_select_workers_btn", onSelectAllWorkers)
+-            CmdChip("القائمة", Icons.Default.Menu, ParchmentText, "cmd_menu_btn", onOpenMenu)
++            })
++            CmdChip("الجيش", Icons.Default.Shield, CrimsonEnemy, "cmd_select_army_btn", closing(onSelectAllMilitary))
++            CmdChip("العمال", Icons.Default.Group, EmeraldPeace, "cmd_select_workers_btn", closing(onSelectAllWorkers))
++            CmdChip("القائمة", Icons.Default.Settings, ParchmentText, "cmd_menu_btn", closing(onOpenMenu))
+         }
+     }
+ }
+@@ -543,20 +443,12 @@ private fun CmdChip(
+ ) {
+     Surface(
+         onClick = onClick,
+-        color = CarvedStoneMid,
+-        shape = RoundedCornerShape(7.dp),
+-        border = BorderStroke(1.2.dp, BronzeEdge),
+-        modifier = Modifier
+-            .height(48.dp)
+-            .testTag(tag)
++        color = WalnutWoodDark.copy(alpha = 0.75f),
++        shape = CircleShape,
++        modifier = Modifier.size(46.dp).testTag(tag)
+     ) {
+-        Column(
+-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+-            horizontalAlignment = Alignment.CenterHorizontally,
+-            verticalArrangement = Arrangement.Center
+-        ) {
+-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
+-            Text(label, style = MaterialTheme.typography.labelSmall, color = ParchmentText)
++        Box(contentAlignment = Alignment.Center) {
++            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+         }
+     }
+ }
+@@ -588,7 +480,7 @@ fun BuildingSelectionCard(
+         shape = RoundedCornerShape(10.dp),
+         border = BorderStroke(1.8.dp, accentBorder),
+         modifier = Modifier
+-            .widthIn(max = 335.dp)
++            .widthIn(max = 270.dp)
+             .padding(6.dp)
+             .testTag("building_info_card")
+     ) {
+@@ -927,7 +819,7 @@ fun ResourceSiteInfoCard(
+         shape = RoundedCornerShape(10.dp),
+         border = BorderStroke(1.8.dp, if (node.isFixedKingdomMine) RoyalGold else BronzeBevel),
+         modifier = Modifier
+-            .widthIn(max = 335.dp)
++            .widthIn(max = 270.dp)
+             .padding(6.dp)
+             .testTag("resource_site_info_card")
+     ) {
 diff --git a/app/src/main/java/com/example/ui/components/renderers/BuildingRenderer.kt b/app/src/main/java/com/example/ui/components/renderers/BuildingRenderer.kt
 index 2b13e12..33a85ca 100644
 --- a/app/src/main/java/com/example/ui/components/renderers/BuildingRenderer.kt
@@ -459,6 +864,222 @@ index 6693226..a861e22 100644
          }
      } else {
          // Lush broad-leaf oak/olive tree with 3-tier shaded foliage clusters
--- 
-2.43.0
-
+diff --git a/app/src/main/java/com/example/ui/screens/GameScreen.kt b/app/src/main/java/com/example/ui/screens/GameScreen.kt
+index 2f82dd2..4a4ae0f 100644
+--- a/app/src/main/java/com/example/ui/screens/GameScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/GameScreen.kt
+@@ -23,6 +23,13 @@ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.Flag
++import androidx.compose.material.icons.filled.Map
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
+ import androidx.compose.runtime.remember
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+@@ -91,6 +98,15 @@ fun GameScreen(
+         gameState.resourceNodes.find { it.id == id }
+     }
+ 
++    val showSettlements = remember { mutableStateOf(false) }
++    val showMap = remember { mutableStateOf(false) }
++    LaunchedEffect(uiState.toastAr) {
++        if (uiState.toastAr != null) {
++            kotlinx.coroutines.delay(2500L)
++            viewModel.dismissToast()
++        }
++    }
++
+     BackHandler {
+         when {
+             uiState.pendingWarWarning != null -> viewModel.cancelPendingDeployment()
+@@ -133,8 +149,8 @@ fun GameScreen(
+             val isCompactHeight = maxHeight < 420.dp
+             val minimapReservedEnd = if (isPortrait) 0.dp else 140.dp
+             val cardBottomPadding = if (isPortrait) 64.dp else 56.dp
+-            val cardMaxHeight = (maxHeight - if (isCompactHeight) 122.dp else 142.dp).coerceAtLeast(130.dp)
+-            val modalMaxHeight = (maxHeight - 16.dp).coerceAtLeast(200.dp)
++            val cardMaxHeight = (maxHeight * 0.55f).coerceAtLeast(130.dp)
++            val modalMaxHeight = (maxHeight * 0.75f).coerceAtLeast(200.dp)
+ 
+             // TOP: Compact single-row Resource bar + Idle Workers button in landscape
+             Column(
+@@ -211,63 +227,6 @@ fun GameScreen(
+                     CommandModeBanner(uiState.commandMode) { viewModel.cancelCommandMode() }
+                 }
+ 
+-                // Clear vulnerability / returning-to-peace / enemy-exposed status banners
+-                if (gameState.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.WAR && !gameState.playerKingdom.defeated) {
+-                    Surface(
+-                        color = com.example.ui.theme.CrimsonEnemy.copy(alpha = 0.92f),
+-                        shape = RoundedCornerShape(10.dp),
+-                        border = BorderStroke(1.2.dp, BrightGold),
+-                        modifier = Modifier.testTag("kingdom_vulnerable_banner")
+-                    ) {
+-                        Text(
+-                            "تحذير: مملكتك مكشوفة للغزو والهجوم حتى يعود جيشك ويستقر الوضع",
+-                            style = MaterialTheme.typography.labelSmall,
+-                            color = com.example.ui.theme.ParchmentText,
+-                            fontWeight = FontWeight.Bold,
+-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+-                        )
+-                    }
+-                } else if (gameState.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.RETURNING_TO_PEACE && !gameState.playerKingdom.defeated) {
+-                    val details = buildList {
+-                        if (outsideCount > 0) add("قوات بالخارج: $outsideCount")
+-                        if (peaceCooldownSec > 0) add("مهلة السلام: ${peaceCooldownSec}ث")
+-                    }.joinToString(" • ")
+-                    Surface(
+-                        color = com.example.ui.theme.AmberReturning.copy(alpha = 0.94f),
+-                        shape = RoundedCornerShape(10.dp),
+-                        border = BorderStroke(1.2.dp, CarvedStoneDark),
+-                        modifier = Modifier.testTag("kingdom_returning_banner")
+-                    ) {
+-                        Text(
+-                            if (details.isNotEmpty()) "عودة للحماية ($details) — تجنّب القتال لاستعادة السلام"
+-                            else "عودة للحماية: انتظر هدوء القتال لاستعادة السلام الكامل",
+-                            style = MaterialTheme.typography.labelSmall,
+-                            color = CarvedStoneDark,
+-                            fontWeight = FontWeight.Bold,
+-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+-                        )
+-                    }
+-                } else if (
+-                    gameState.enemyKingdom.peaceWarState == com.example.game.model.PeaceWarState.WAR &&
+-                    !gameState.enemyKingdom.defeated &&
+-                    gameState.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.PEACE
+-                ) {
+-                    Surface(
+-                        color = com.example.ui.theme.AmberReturning.copy(alpha = 0.92f),
+-                        shape = RoundedCornerShape(10.dp),
+-                        border = BorderStroke(1.2.dp, CarvedStoneDark),
+-                        modifier = Modifier.testTag("enemy_exposed_banner")
+-                    ) {
+-                        Text(
+-                            "المملكة المعادية مكشوفة الآن بسبب خروج جيشها!",
+-                            style = MaterialTheme.typography.labelSmall,
+-                            color = CarvedStoneDark,
+-                            fontWeight = FontWeight.Bold,
+-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+-                        )
+-                    }
+-                }
+-
+                 // Live status toast pill
+                 AnimatedVisibility(visible = uiState.toastAr != null && uiState.activePanel == ActivePanel.NONE) {
+                     uiState.toastAr?.let { msg ->
+@@ -289,7 +248,13 @@ fun GameScreen(
+ 
+                 // Quick Settlement switcher pills (appear once player founds external settlements)
+                 if (gameState.playerKingdom.settlements.isNotEmpty() && uiState.activePanel == ActivePanel.NONE) {
+-                    Row(
++                    IconButton(
++                        onClick = { showSettlements.value = !showSettlements.value },
++                        modifier = Modifier.align(Alignment.Start)
++                    ) {
++                        Icon(Icons.Default.Flag, contentDescription = "المستوطنات", tint = BrightGold)
++                    }
++                    if (showSettlements.value) Row(
+                         modifier = Modifier
+                             .align(Alignment.Start)
+                             .horizontalScroll(rememberScrollState()),
+@@ -313,16 +278,23 @@ fun GameScreen(
+                 }
+             }
+ 
+-            // BOTTOM-END: Interactive Minimap (compact on short landscape screens, lifted on portrait)
+-            MinimapPanel(
+-                gameState = gameState,
+-                chunkManager = worldManager.chunkManager,
+-                camera = uiState.camera,
+-                onJump = { wx, wy -> viewModel.jumpCameraTo(wx, wy) },
+-                modifier = Modifier
+-                    .align(Alignment.BottomEnd)
+-                    .padding(bottom = if (isPortrait) 64.dp else 0.dp)
+-            )
++            // BOTTOM-END: minimap stays hidden until its icon is tapped
++            Column(
++                modifier = Modifier.align(Alignment.BottomEnd),
++                horizontalAlignment = Alignment.End
++            ) {
++                if (showMap.value) {
++                    MinimapPanel(
++                        gameState = gameState,
++                        chunkManager = worldManager.chunkManager,
++                        camera = uiState.camera,
++                        onJump = { wx, wy -> viewModel.jumpCameraTo(wx, wy) }
++                    )
++                }
++                IconButton(onClick = { showMap.value = !showMap.value }) {
++                    Icon(Icons.Default.Map, contentDescription = "الخريطة", tint = BrightGold)
++                }
++            }
+ 
+             // BOTTOM-CENTER / BOTTOM-START: Quick one-handed RTS Command Bar (never overlaps Minimap)
+             BottomCommandBar(
+@@ -337,7 +309,7 @@ fun GameScreen(
+                 onOpenMenu = { viewModel.setPanel(ActivePanel.PAUSE) },
+                 modifier = Modifier
+                     .align(if (isPortrait) Alignment.BottomCenter else Alignment.BottomStart)
+-                    .padding(end = minimapReservedEnd)
++                    .padding(end = 56.dp)
+             )
+ 
+             // BOTTOM-START (lifted cleanly above command bar): Contextual Selection Card
+@@ -383,7 +355,7 @@ fun GameScreen(
+                                 shape = RoundedCornerShape(12.dp),
+                                 border = BorderStroke(1.dp, BrightGold),
+                                 modifier = Modifier
+-                                    .widthIn(max = 350.dp)
++                                    .widthIn(max = 290.dp)
+                                     .padding(4.dp)
+                                     .testTag("roc_quick_card")
+                             ) {
+@@ -434,7 +406,7 @@ fun GameScreen(
+                                 shape = RoundedCornerShape(10.dp),
+                                 border = BorderStroke(1.8.dp, BronzeBevel),
+                                 modifier = Modifier
+-                                    .widthIn(max = 365.dp)
++                                    .widthIn(max = 290.dp)
+                                     .padding(4.dp)
+                             ) {
+                                 Column(
+@@ -466,11 +438,6 @@ fun GameScreen(
+                                         }
+                                     }
+                                     if (!hasMilitary) {
+-                                        Text(
+-                                            "انقر على الأرض للتحرك، المورد للجمع، أو مبنى متضرر للإصلاح",
+-                                            style = MaterialTheme.typography.labelSmall,
+-                                            color = ParchmentText
+-                                        )
+                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                             Button(
+                                                 onClick = { viewModel.orderStop() },
+@@ -533,11 +500,6 @@ fun GameScreen(
+                                                 modifier = Modifier.height(48.dp).testTag("cmd_reload_roc_btn")
+                                             ) { Text("تحميل بالرخ", style = MaterialTheme.typography.labelSmall) }
+                                         }
+-                                        Text(
+-                                            "انقر مباشرة على عدو لتنفيذ هجوم مباشر، أو على الأرض للتحرك",
+-                                            style = MaterialTheme.typography.labelSmall,
+-                                            color = ParchmentText
+-                                        )
+                                     }
+                                 }
+                             }
+@@ -550,7 +512,8 @@ fun GameScreen(
+             if (uiState.activePanel != ActivePanel.NONE) {
+                 Box(
+                     modifier = Modifier
+-                        .align(Alignment.Center)
++                        .align(Alignment.CenterEnd)
++                        .widthIn(max = 320.dp)
+                         .heightIn(max = modalMaxHeight)
+                 ) {
+                     when (uiState.activePanel) {
