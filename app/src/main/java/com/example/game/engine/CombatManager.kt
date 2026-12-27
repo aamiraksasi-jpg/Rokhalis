@@ -16,13 +16,15 @@ import com.example.game.model.UnitEntity
 import com.example.game.model.UnitStance
 import com.example.game.model.UnitType
 import com.example.game.model.VisualEffect
-import com.example.game.model.areHostile
+import com.example.game.model.WarAlertType
 import com.example.game.model.effectiveKingdomId
 import com.example.game.model.PLAYER_KINGDOM_ID
 import kotlin.math.hypot
 
 class CombatManager(
-    private val peaceWarManager: PeaceWarManager
+    private val peaceWarManager: PeaceWarManager,
+    private val diplomacyManager: DiplomacyManager = DiplomacyManager(),
+    private val warIntelligenceManager: WarIntelligenceManager = WarIntelligenceManager(diplomacyManager)
 ) {
 
     /**
@@ -40,6 +42,8 @@ class CombatManager(
         var seq = state.nextEntitySeq
         var combatOccurredPlayer = false
         var combatOccurredEnemy = false
+        val pendingAlerts = mutableListOf<PendingAlert>()
+        val pendingLogs = mutableListOf<PendingLog>()
 
         fun markCombat(faction: Faction) {
             if (faction == Faction.PLAYER) combatOccurredPlayer = true else combatOccurredEnemy = true
@@ -63,18 +67,18 @@ class CombatManager(
                 continue
             }
 
-            // Explicit target check (supports enemy-vs-enemy multi-kingdom warfare!)
+            // Explicit target check (supports enemy-vs-enemy & respects diplomacy/alliances/neutrality!)
             var targetUnitIdx = u.targetEntityId?.let { tid ->
                 units.indexOfFirst {
-                    it.id == tid && areHostile(u.faction, u.ownerKingdomId, it.faction, it.ownerKingdomId) &&
-                        it.hp > 0f && !peaceWarManager.isUnitProtected(state, it)
+                    it.id == tid && diplomacyManager.areHostile(state, u.faction, u.ownerKingdomId, it.faction, it.ownerKingdomId) &&
+                        it.hp > 0f && !peaceWarManager.isUnitProtectedByDiplomacy(state, u.faction, u.ownerKingdomId, it)
                 }
             } ?: -1
             var targetBldIdx = if (targetUnitIdx < 0) {
                 u.targetEntityId?.let { tid ->
                     buildings.indexOfFirst {
-                        it.id == tid && areHostile(u.faction, u.ownerKingdomId, it.faction, it.ownerKingdomId) &&
-                            it.hp > 0f && !peaceWarManager.isBuildingProtected(state, it)
+                        it.id == tid && diplomacyManager.areHostile(state, u.faction, u.ownerKingdomId, it.faction, it.ownerKingdomId) &&
+                            it.hp > 0f && !peaceWarManager.isBuildingProtectedByDiplomacy(state, u.faction, u.ownerKingdomId, it)
                     }
                 } ?: -1
             } else -1
@@ -211,6 +215,21 @@ class CombatManager(
                         }
                         markCombat(u.faction)
                         markCombat(target.faction)
+                        if (target.faction == Faction.PLAYER) {
+                            val hitStl = state.playerKingdom.settlements.find { it.containsPoint(target.centerX, target.centerY) }
+                            if (hitStl != null) {
+                                pendingAlerts.add(
+                                    PendingAlert(
+                                        WarAlertType.SETTLEMENT_UNDER_ATTACK,
+                                        "${WarAlertType.SETTLEMENT_UNDER_ATTACK.titleAr}: ${hitStl.nameAr} تحت هجوم ${diplomacyManager.kingdomNameAr(state, u.effectiveKingdomId)}",
+                                        u.effectiveKingdomId,
+                                        hitStl.id,
+                                        hitStl.baseTerritory.centerX,
+                                        hitStl.baseTerritory.centerY
+                                    )
+                                )
+                            }
+                        }
                         units[i] = u.copy(
                             attackCooldown = def.attackCooldown,
                             facingRight = target.centerX >= u.x,
@@ -295,7 +314,7 @@ class CombatManager(
                 val uIdx = units.indexOfFirst { it.id == p.targetId && it.hp > 0f }
                 if (uIdx >= 0) {
                     val t = units[uIdx]
-                    if (!peaceWarManager.isUnitProtected(state, t)) {
+                    if (!peaceWarManager.isUnitProtectedByDiplomacy(state, p.faction, p.ownerKingdomId, t)) {
                         val armor = (GameConfig.UNIT_DEFS[t.type]?.armor ?: 0f) +
                             state.kingdom(t.faction).researchLevel(ResearchType.UNIT_ARMOR) * 2f
                         val applied = (p.damage - armor).coerceAtLeast(2f)
@@ -307,9 +326,24 @@ class CombatManager(
                     val bIdx = buildings.indexOfFirst { it.id == p.targetId && it.hp > 0f }
                     if (bIdx >= 0) {
                         val b = buildings[bIdx]
-                        if (!peaceWarManager.isBuildingProtected(state, b)) {
+                        if (!peaceWarManager.isBuildingProtectedByDiplomacy(state, p.faction, p.ownerKingdomId, b)) {
                             buildings[bIdx] = b.copy(hp = b.hp - p.damage, lastCombatTime = state.elapsedTime)
                             markCombat(b.faction)
+                            if (b.faction == Faction.PLAYER) {
+                                val hitStl = state.playerKingdom.settlements.find { it.containsPoint(b.centerX, b.centerY) }
+                                if (hitStl != null) {
+                                    pendingAlerts.add(
+                                        PendingAlert(
+                                            WarAlertType.SETTLEMENT_UNDER_ATTACK,
+                                            "${WarAlertType.SETTLEMENT_UNDER_ATTACK.titleAr}: ${hitStl.nameAr} تتعرض لقصف ${diplomacyManager.kingdomNameAr(state, p.ownerKingdomId)}",
+                                            p.ownerKingdomId.ifEmpty { null },
+                                            hitStl.id,
+                                            hitStl.baseTerritory.centerX,
+                                            hitStl.baseTerritory.centerY
+                                        )
+                                    )
+                                }
+                            }
                             effects.add(VisualEffect("fx_${seq++}", FxKind.EXPLOSION, b.centerX, b.centerY, 0.35f, 0.35f))
                         }
                     }
@@ -346,6 +380,22 @@ class CombatManager(
             if (db.type == BuildingType.HOUSE && db.faction == Faction.PLAYER) {
                 statusMsg = "دُمّر منزل! انخفض الحد السكاني دون فقدان وحداتك الحالية"
             }
+            if (db.faction == Faction.PLAYER &&
+                (db.type == BuildingType.WALL || db.type == BuildingType.GATE || db.type == BuildingType.TOWER)
+            ) {
+                val stl = playerSettlements.find { it.containsPoint(db.centerX, db.centerY) }
+                val locLabel = stl?.nameAr ?: "المملكة الرئيسية"
+                pendingAlerts.add(
+                    PendingAlert(
+                        WarAlertType.DEFENSES_BREACHED,
+                        "${WarAlertType.DEFENSES_BREACHED.titleAr}: دُمّر ${db.type.labelAr} في $locLabel",
+                        null,
+                        stl?.id,
+                        db.centerX,
+                        db.centerY
+                    )
+                )
+            }
             if (db.type == BuildingType.SETTLEMENT_CENTER) {
                 val srcSettlements = if (db.faction == Faction.PLAYER) playerSettlements else enemySettlements
                 val lostSettlement = srcSettlements.find { it.centerBuildingId == db.id || it.containsPoint(db.centerX, db.centerY) }
@@ -356,7 +406,7 @@ class CombatManager(
                     aliveUnits.filter { u ->
                         u.type.isMilitary &&
                             u.activity != UnitActivity.LOADED_IN_ROC &&
-                            areHostile(u.faction, u.ownerKingdomId, db.faction, defenderKingdomId) &&
+                            diplomacyManager.areHostile(state, u.faction, u.ownerKingdomId, db.faction, defenderKingdomId) &&
                             hypot(u.x - lostSettlement.baseTerritory.centerX, u.y - lostSettlement.baseTerritory.centerY) <=
                             lostSettlement.baseTerritory.radius + 5.5f
                     }
@@ -447,6 +497,27 @@ class CombatManager(
                         } else {
                             "سيطرت $conquerorName على مستوطنة ${lostSettlement.nameAr}!"
                         }
+                        if (db.faction == Faction.PLAYER) {
+                            pendingAlerts.add(
+                                PendingAlert(
+                                    WarAlertType.SETTLEMENT_CONQUERED,
+                                    "${WarAlertType.SETTLEMENT_CONQUERED.titleAr}: ${lostSettlement.nameAr} سقطت بيد $conquerorName",
+                                    conquerorKingdomId,
+                                    lostSettlement.id,
+                                    lostSettlement.baseTerritory.centerX,
+                                    lostSettlement.baseTerritory.centerY
+                                )
+                            )
+                        } else {
+                            pendingLogs.add(
+                                PendingLog(statusMsg, lostSettlement.baseTerritory.centerX, lostSettlement.baseTerritory.centerY, false)
+                            )
+                        }
+                    }
+                    if (conquerorFaction == Faction.PLAYER) {
+                        pendingLogs.add(
+                            PendingLog(statusMsg, lostSettlement.baseTerritory.centerX, lostSettlement.baseTerritory.centerY, true)
+                        )
                     }
 
                     // Trigger counterattack posture on the enemy kingdom that lost the settlement
@@ -551,8 +622,30 @@ class CombatManager(
 
         if (combatOccurredPlayer) next = peaceWarManager.recordCombat(next, Faction.PLAYER)
         if (combatOccurredEnemy) next = peaceWarManager.recordCombat(next, Faction.ENEMY)
+        pendingAlerts.forEach { a ->
+            next = warIntelligenceManager.emitAlert(next, a.type, a.messageAr, a.kingdomId, a.settlementId, a.x, a.y)
+        }
+        pendingLogs.forEach { l ->
+            next = warIntelligenceManager.appendBattleLog(next, l.messageAr, l.x, l.y, l.isCritical)
+        }
         return next
     }
+
+    private data class PendingAlert(
+        val type: WarAlertType,
+        val messageAr: String,
+        val kingdomId: String?,
+        val settlementId: String?,
+        val x: Float,
+        val y: Float
+    )
+
+    private data class PendingLog(
+        val messageAr: String,
+        val x: Float,
+        val y: Float,
+        val isCritical: Boolean
+    )
 
     private fun findNearestVulnerableUnit(
         state: GameState,
@@ -567,10 +660,10 @@ class CombatManager(
         var bestD2 = maxRange * maxRange
         for (i in units.indices) {
             val u = units[i]
-            if (!areHostile(attackerFaction, attackerKingdomId, u.faction, u.ownerKingdomId) ||
+            if (!diplomacyManager.areHostile(state, attackerFaction, attackerKingdomId, u.faction, u.ownerKingdomId) ||
                 u.hp <= 0f || u.activity == UnitActivity.LOADED_IN_ROC
             ) continue
-            if (peaceWarManager.isUnitProtected(state, u)) continue
+            if (peaceWarManager.isUnitProtectedByDiplomacy(state, attackerFaction, attackerKingdomId, u)) continue
             val dx = u.x - x
             val dy = u.y - y
             val d2 = dx * dx + dy * dy
@@ -606,10 +699,10 @@ class CombatManager(
         var bestD2 = maxRange * maxRange
         for (i in buildings.indices) {
             val b = buildings[i]
-            if (!areHostile(attackerFaction, attackerKingdomId, b.faction, b.ownerKingdomId) ||
+            if (!diplomacyManager.areHostile(state, attackerFaction, attackerKingdomId, b.faction, b.ownerKingdomId) ||
                 b.hp <= 0f || !predicate(b)
             ) continue
-            if (peaceWarManager.isBuildingProtected(state, b)) continue
+            if (peaceWarManager.isBuildingProtectedByDiplomacy(state, attackerFaction, attackerKingdomId, b)) continue
             val dx = b.centerX - x
             val dy = b.centerY - y
             val d2 = dx * dx + dy * dy

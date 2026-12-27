@@ -26,6 +26,7 @@ enum class RtsSound {
     SETTLEMENT_FOUNDED,
     SETTLEMENT_CONQUERED,
     ROC_CRY,
+    ALERT_WARNING,
     VICTORY,
     DEFEAT
 }
@@ -55,6 +56,7 @@ class GameSoundManager {
         RtsSound.SELECT -> 70L
         RtsSound.ORDER_MOVE, RtsSound.ORDER_ATTACK -> 120L
         RtsSound.WAR_HORN, RtsSound.PEACE_CHORD, RtsSound.SETTLEMENT_CONQUERED, RtsSound.VICTORY, RtsSound.DEFEAT -> 900L
+        RtsSound.ALERT_WARNING -> 1600L
         else -> 160L
     }
 
@@ -190,6 +192,17 @@ class GameSoundManager {
             tone(1680.0, 0.34, 0.20, Wave.TRIANGLE, slideTo = 1120.0, attack = 0.04, decay = 4.2),
             tone(2240.0, 0.28, 0.10, Wave.SINE, slideTo = 1480.0, attack = 0.04, decay = 5.5),
             noiseBurst(0.24, 0.08, 7.0)
+        )
+        RtsSound.ALERT_WARNING -> sequence(
+            mix(
+                tone(440.0, 0.14, 0.32, Wave.BRASS, attack = 0.01, decay = 4.0),
+                tone(880.0, 0.12, 0.14, Wave.TRIANGLE, attack = 0.01, decay = 6.0)
+            ),
+            silence(0.05),
+            mix(
+                tone(554.0, 0.24, 0.34, Wave.BRASS, attack = 0.01, decay = 3.0),
+                tone(1108.0, 0.20, 0.16, Wave.TRIANGLE, attack = 0.01, decay = 5.0)
+            )
         )
         RtsSound.VICTORY -> sequence(
             tone(294.0, 0.14, 0.32, Wave.BRASS),

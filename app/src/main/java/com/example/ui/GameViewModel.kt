@@ -42,6 +42,7 @@ enum class ActivePanel {
     RESEARCH,
     ROC,
     SETTLEMENTS,
+    WAR_OVERVIEW,
     PAUSE,
     SAVE_LOAD,
     SETTINGS
@@ -998,6 +999,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (nextComplete > prevComplete) {
             soundManager.play(RtsSound.BUILD_COMPLETE)
         }
+        // New early-warning alert sound
+        if (next.warAlerts.size > prev.warAlerts.size && next.warAlerts.firstOrNull()?.id != prev.warAlerts.firstOrNull()?.id) {
+            soundManager.play(RtsSound.ALERT_WARNING)
+        }
         // New projectiles (arrows)
         if (next.projectiles.size > prev.projectiles.size) {
             soundManager.play(RtsSound.ARROW_SHOT)
@@ -1130,6 +1135,47 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 activePanel = ActivePanel.NONE,
                 camera = it.camera.copy(centerX = tx, centerY = ty),
                 toastAr = next.statusMessageAr
+            )
+        }
+    }
+
+    fun declareWarAgainstKingdom(kingdomId: String) {
+        val gs = _uiState.value.gameState ?: return
+        val next = worldManager.declareWarAgainstKingdom(gs, kingdomId)
+        soundManager.play(RtsSound.WAR_HORN)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun negotiatePeaceWithKingdom(kingdomId: String) {
+        val gs = _uiState.value.gameState ?: return
+        val next = worldManager.negotiatePeaceWithKingdom(gs, kingdomId)
+        soundManager.play(RtsSound.PEACE_CHORD)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun establishCeasefireWithKingdom(kingdomId: String) {
+        val gs = _uiState.value.gameState ?: return
+        val next = worldManager.establishCeasefireWithKingdom(gs, kingdomId)
+        soundManager.play(RtsSound.PEACE_CHORD)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun formAllianceWithKingdom(allyKingdomId: String, sharedEnemyId: String) {
+        val gs = _uiState.value.gameState ?: return
+        val next = worldManager.formAllianceWithKingdom(gs, allyKingdomId, sharedEnemyId)
+        soundManager.play(RtsSound.PEACE_CHORD)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun focusAlert(alertId: String) {
+        val gs = _uiState.value.gameState ?: return
+        val alert = gs.warAlerts.find { it.id == alertId } ?: return
+        _uiState.update {
+            it.copy(
+                activePanel = ActivePanel.NONE,
+                camera = it.camera.copy(centerX = alert.worldX, centerY = alert.worldY),
+                selectedSettlementId = alert.settlementId ?: it.selectedSettlementId,
+                toastAr = alert.messageAr
             )
         }
     }

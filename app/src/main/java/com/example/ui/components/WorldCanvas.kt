@@ -181,6 +181,18 @@ fun WorldCanvas(
                         customGlow = LapisGlow
                     )
                 }
+                if (s.id in gameState.threatenedSettlementIds) {
+                    val pulse = 0.55f + 0.45f * kotlin.math.abs(sin(time * 4.5f))
+                    val c = s.baseTerritory
+                    val half = c.radius * tilePx
+                    val sc = toScreen(c.centerX, c.centerY)
+                    drawRect(
+                        color = CrimsonEnemy.copy(alpha = 0.55f + 0.4f * pulse),
+                        topLeft = Offset(sc.x - half - 4f, sc.y - half - 4f),
+                        size = Size((half + 4f) * 2f, (half + 4f) * 2f),
+                        style = Stroke(width = 3.2f + 2.0f * pulse)
+                    )
+                }
             }
         }
         gameState.enemyKingdom.let { k ->
@@ -287,6 +299,27 @@ fun WorldCanvas(
             val projProfile = if (p.faction == Faction.ENEMY) gameState.enemyProfile(p.ownerKingdomId) else null
             val color = if (p.isTowerShot) BrightGold else if (p.faction == Faction.PLAYER) Color(0xFFB3E5FC) else projProfile?.let { Color(it.glowColorHex) } ?: Color(0xFFFFB4AB)
             drawCircle(color = color, radius = (if (p.isTowerShot) 4.5f else 3f) * camera.zoom, center = Offset(s.x, s.y - arcLift))
+        }
+
+        // 6.5. Active battle markers (visible combat hotspots)
+        for (bp in gameState.activeBattlePoints) {
+            val s = toScreen(bp.x, bp.y)
+            val pulse = 0.5f + 0.5f * kotlin.math.abs(sin(time * 5.2f))
+            val r = (10f + 7f * pulse) * camera.zoom
+            drawCircle(
+                color = CrimsonEnemy.copy(alpha = 0.25f + 0.2f * pulse),
+                radius = r,
+                center = s
+            )
+            drawCircle(
+                color = BrightGold.copy(alpha = 0.7f + 0.3f * pulse),
+                radius = r,
+                center = s,
+                style = Stroke(width = 1.6f)
+            )
+            val cross = 5.5f * camera.zoom
+            drawLine(CrimsonGlow, Offset(s.x - cross, s.y - cross), Offset(s.x + cross, s.y + cross), strokeWidth = 2f)
+            drawLine(CrimsonGlow, Offset(s.x + cross, s.y - cross), Offset(s.x - cross, s.y + cross), strokeWidth = 2f)
         }
 
         // 7. Fog overlay pass for EXPLORED (dimmed memory) tiles

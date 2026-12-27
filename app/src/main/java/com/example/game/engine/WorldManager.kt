@@ -20,13 +20,15 @@ class WorldManager {
 
     val resourceManager = ResourceManager()
     val territoryManager = TerritoryManager()
-    val peaceWarManager = PeaceWarManager(territoryManager)
+    val diplomacyManager = DiplomacyManager()
+    val warIntelligenceManager = WarIntelligenceManager(diplomacyManager)
+    val peaceWarManager = PeaceWarManager(territoryManager, diplomacyManager)
     val fogOfWarManager = FogOfWarManager()
     val pathfindingManager = PathfindingManager()
     val agricultureManager = AgricultureManager()
     val buildingManager = BuildingManager(resourceManager, territoryManager)
-    val unitManager = UnitManager(pathfindingManager, resourceManager, agricultureManager, territoryManager, peaceWarManager)
-    val combatManager = CombatManager(peaceWarManager)
+    val unitManager = UnitManager(pathfindingManager, resourceManager, agricultureManager, territoryManager, peaceWarManager, diplomacyManager)
+    val combatManager = CombatManager(peaceWarManager, diplomacyManager, warIntelligenceManager)
     val deploymentManager = DeploymentManager(peaceWarManager, territoryManager)
     val researchManager = ResearchManager(resourceManager)
     val aiManager = AIManager(
@@ -36,7 +38,8 @@ class WorldManager {
         deploymentManager = deploymentManager,
         researchManager = researchManager,
         peaceWarManager = peaceWarManager,
-        territoryManager = territoryManager
+        territoryManager = territoryManager,
+        diplomacyManager = diplomacyManager
     )
 
     var chunkManager: ChunkManager = ChunkManager(
@@ -187,6 +190,7 @@ class WorldManager {
                 nextAttackAt = GameConfig.AI_DIFFICULTY[difficulty]?.attackIntervalSec ?: 125f
             ),
             nextEntitySeq = seq,
+            diplomaticRelations = diplomacyManager.initializeDefaultRelations(0f),
             statusMessageAr = "مملكتك تحت حماية السلام. وسّع نفوذك ببناء مستوطنات جديدة أو غزو مستوطنات الممالك المعادية!"
         )
 
@@ -224,8 +228,10 @@ class WorldManager {
         next = deploymentManager.updateDeployments(next, chunkManager, safeDt)
         next = combatManager.updateCombat(next, safeDt)
         next = peaceWarManager.updateStates(next)
+        next = diplomacyManager.updateRelations(next)
         next = aiManager.updateAI(next, chunkManager, safeDt)
         fogOfWarManager.updateFog(next, chunkManager)
+        next = warIntelligenceManager.updateIntelligence(next, chunkManager)
         return next
     }
 
@@ -269,10 +275,15 @@ class WorldManager {
         if (militaryIds.isEmpty()) {
             return state.copy(statusMessageAr = "اختر جنودًا بريين لغزو المستوطنة — الصقر للاستكشاف فقط!")
         }
+        val targetKingdomId = settlement.effectiveKingdomId
+        var prepared = state
+        if (diplomacyManager.isProtectedFromAttacker(prepared, Faction.PLAYER, com.example.game.model.PLAYER_KINGDOM_ID, Faction.ENEMY, targetKingdomId)) {
+            prepared = diplomacyManager.declareWar(prepared, com.example.game.model.PLAYER_KINGDOM_ID, targetKingdomId)
+        }
         val next = if (targetId != null) {
-            unitManager.issueAttackOrder(state, militaryIds, targetId, tx, ty)
+            unitManager.issueAttackOrder(prepared, militaryIds, targetId, tx, ty)
         } else {
-            unitManager.issueAttackMoveOrder(state, militaryIds, tx, ty)
+            unitManager.issueAttackMoveOrder(prepared, militaryIds, tx, ty)
         }
         return next.copy(statusMessageAr = "تم إرسال ${militaryIds.size} مقاتل لغزو ${settlement.nameAr}")
     }
@@ -285,6 +296,18 @@ class WorldManager {
 
     fun declareWarAgainst(state: GameState, targetFaction: Faction = Faction.ENEMY): GameState =
         peaceWarManager.declareWar(state, Faction.PLAYER, targetFaction)
+
+    fun declareWarAgainstKingdom(state: GameState, targetKingdomId: String): GameState =
+        diplomacyManager.declareWar(state, com.example.game.model.PLAYER_KINGDOM_ID, targetKingdomId)
+
+    fun negotiatePeaceWithKingdom(state: GameState, targetKingdomId: String): GameState =
+        diplomacyManager.negotiatePeace(state, com.example.game.model.PLAYER_KINGDOM_ID, targetKingdomId)
+
+    fun establishCeasefireWithKingdom(state: GameState, targetKingdomId: String): GameState =
+        diplomacyManager.establishCeasefire(state, com.example.game.model.PLAYER_KINGDOM_ID, targetKingdomId)
+
+    fun formAllianceWithKingdom(state: GameState, allyKingdomId: String, sharedEnemyId: String): GameState =
+        diplomacyManager.formTemporaryAlliance(state, com.example.game.model.PLAYER_KINGDOM_ID, allyKingdomId, sharedEnemyId)
 
     fun requestReinforcements(state: GameState, destX: Float, destY: Float, excludeIds: Set<String> = emptySet()): GameState =
         unitManager.requestReinforcements(state, Faction.PLAYER, destX, destY, excludeIds)

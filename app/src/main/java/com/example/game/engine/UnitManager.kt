@@ -20,7 +20,8 @@ class UnitManager(
     private val resourceManager: ResourceManager,
     private val agricultureManager: AgricultureManager,
     private val territoryManager: TerritoryManager,
-    private val peaceWarManager: PeaceWarManager? = null
+    private val peaceWarManager: PeaceWarManager? = null,
+    private val diplomacyManager: DiplomacyManager = DiplomacyManager()
 ) {
 
     /**
@@ -439,7 +440,7 @@ class UnitManager(
     }
 
     /**
-     * Completed WALL blocks all ground units; completed GATE lets friendly kingdom units pass
+     * Completed WALL blocks all ground units; completed GATE lets friendly & allied kingdom units pass
      * while blocking hostile units (including rival enemy kingdoms) until destroyed.
      */
     fun isBlockedByFortification(
@@ -453,7 +454,7 @@ class UnitManager(
             if (!b.isComplete || b.hp <= 0f) return@any false
             val blocksThisUnit = when (b.type) {
                 BuildingType.WALL -> true
-                BuildingType.GATE -> com.example.game.model.areHostile(b.faction, b.ownerKingdomId, faction, ownerKingdomId)
+                BuildingType.GATE -> diplomacyManager.areHostile(state, b.faction, b.ownerKingdomId, faction, ownerKingdomId)
                 else -> false
             }
             blocksThisUnit &&
@@ -501,14 +502,21 @@ class UnitManager(
         }
     }
 
-    private fun isTargetInsideProtectedMainKingdom(state: GameState, attackerFaction: Faction, targetId: String, tx: Float, ty: Float): Boolean {
+    private fun isTargetInsideProtectedMainKingdom(
+        state: GameState,
+        attackerFaction: Faction,
+        targetId: String,
+        tx: Float,
+        ty: Float,
+        attackerKingdomId: String = ""
+    ): Boolean {
         val targetUnit = state.units.find { it.id == targetId }
-        if (targetUnit != null && targetUnit.faction != attackerFaction) {
-            return peaceWarManager?.isUnitProtected(state, targetUnit) == true
+        if (targetUnit != null && targetUnit.effectiveKingdomId != com.example.game.model.effectiveKingdomId(attackerFaction, attackerKingdomId)) {
+            if (peaceWarManager?.isUnitProtectedByDiplomacy(state, attackerFaction, attackerKingdomId, targetUnit) == true) return true
         }
         val targetBld = state.buildings.find { it.id == targetId }
-        if (targetBld != null && targetBld.faction != attackerFaction) {
-            return peaceWarManager?.isBuildingProtected(state, targetBld) == true
+        if (targetBld != null && targetBld.effectiveKingdomId != com.example.game.model.effectiveKingdomId(attackerFaction, attackerKingdomId)) {
+            if (peaceWarManager?.isBuildingProtectedByDiplomacy(state, attackerFaction, attackerKingdomId, targetBld) == true) return true
         }
         return territoryManager.isInEnemyProtectedMainKingdom(state, attackerFaction, tx, ty)
     }
@@ -738,8 +746,8 @@ class UnitManager(
     ): GameState {
         val firstAttacker = state.units.firstOrNull { it.id in unitIds && it.type.isMilitary && it.activity != UnitActivity.LOADED_IN_ROC }
             ?: return state.copy(statusMessageAr = "لا توجد وحدات عسكرية محددة للهجوم الجماعي")
-        if (isTargetInsideProtectedMainKingdom(state, firstAttacker.faction, targetId, tx, ty)) {
-            return state.copy(statusMessageAr = "هذه المملكة محمية بالسلام — يمكنك الاستكشاف فقط ولا يمكن مهاجمتها أو اختراق حدودها")
+        if (isTargetInsideProtectedMainKingdom(state, firstAttacker.faction, targetId, tx, ty, firstAttacker.ownerKingdomId)) {
+            return state.copy(statusMessageAr = "هذه المملكة محمية بالسلام أو محايدة/حليفة — أعلن الحرب أولاً أو استكشف فقط")
         }
         var count = 0
         val exposedFactions = mutableSetOf<Faction>()
@@ -875,8 +883,8 @@ class UnitManager(
     fun issueAttackOrder(state: GameState, unitIds: Set<String>, targetId: String, tx: Float, ty: Float): GameState {
         val firstAttacker = state.units.firstOrNull { it.id in unitIds && it.activity != UnitActivity.LOADED_IN_ROC }
             ?: return state
-        if (isTargetInsideProtectedMainKingdom(state, firstAttacker.faction, targetId, tx, ty)) {
-            return state.copy(statusMessageAr = "هذه المملكة محمية بالسلام — يمكنك الاستكشاف فقط ولا يمكن مهاجمتها أو اختراق حدودها")
+        if (isTargetInsideProtectedMainKingdom(state, firstAttacker.faction, targetId, tx, ty, firstAttacker.ownerKingdomId)) {
+            return state.copy(statusMessageAr = "هذه المملكة محمية بالسلام أو محايدة/حليفة — أعلن الحرب أولاً أو استكشف فقط")
         }
         val exposedFactions = mutableSetOf<Faction>()
         val updated = state.units.map { u ->

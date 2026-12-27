@@ -428,6 +428,31 @@ fun MinimapPanel(
                 }
             }
 
+            // Friendly & visible hostile military army markers on minimap
+            gameState.units.forEach { u ->
+                if (!u.type.isMilitary || u.hp <= 0f || u.activity == com.example.game.model.UnitActivity.LOADED_IN_ROC) return@forEach
+                if (u.faction == Faction.ENEMY && chunkManager.getFog(u.x.toInt(), u.y.toInt()) != FogState.VISIBLE) return@forEach
+                val uCol = if (u.faction == Faction.PLAYER) LapisGlow else {
+                    gameState.enemyProfile(u.ownerKingdomId)?.let { Color(it.glowColorHex) } ?: CrimsonGlow
+                }
+                drawCircle(uCol, radius = 2.0f, center = Offset(u.x * sx, u.y * sy))
+            }
+
+            // Threatened settlements & active battle indicators on minimap
+            gameState.playerKingdom.settlements.forEach { s ->
+                if (s.id in gameState.threatenedSettlementIds) {
+                    drawCircle(
+                        CrimsonEnemy,
+                        radius = 5.2f,
+                        center = Offset(s.baseTerritory.centerX * sx, s.baseTerritory.centerY * sy),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6f)
+                    )
+                }
+            }
+            gameState.activeBattlePoints.forEach { bp ->
+                drawCircle(BrightGold, radius = 3.2f, center = Offset(bp.x * sx, bp.y * sy))
+            }
+
             // Unique Rocs on minimap
             drawCircle(SkyRocGlow, radius = 4f, center = Offset(gameState.playerRoc.x * sx, gameState.playerRoc.y * sy))
             if (chunkManager.getFog(gameState.enemyRoc.x.toInt(), gameState.enemyRoc.y.toInt()) != FogState.UNEXPLORED) {
@@ -497,6 +522,8 @@ fun BottomCommandBar(
     onOpenBuild: () -> Unit,
     onPlantTree: () -> Unit = {},
     onOpenSettlements: () -> Unit = {},
+    onOpenWarOverview: () -> Unit = {},
+    activeAlertsCount: Int = 0,
     onOpenResearch: () -> Unit,
     onOpenRoc: () -> Unit,
     onSelectAllMilitary: () -> Unit,
@@ -521,6 +548,13 @@ fun BottomCommandBar(
             CmdChip("بناء", Icons.Default.Build, RoyalGold, "cmd_build_btn", onOpenBuild)
             CmdChip("غرس شجر", Icons.Default.Park, EmeraldPeace, "cmd_plant_tree_btn", onPlantTree)
             CmdChip("المستوطنات", Icons.Default.Flag, BrightGold, "cmd_settlements_btn", onOpenSettlements)
+            CmdChip(
+                if (activeAlertsCount > 0) "الحرب ($activeAlertsCount)" else "الحرب",
+                Icons.Default.Warning,
+                if (activeAlertsCount > 0) CrimsonGlow else BrightGold,
+                "cmd_war_overview_btn",
+                onOpenWarOverview
+            )
             CmdChip("أبحاث", Icons.Default.Science, LapisGlow, "cmd_research_btn", onOpenResearch)
             CmdChip("الرخ", Icons.Default.FlightTakeoff, SkyRocGlow, "cmd_roc_btn") {
                 onFocusRoc()

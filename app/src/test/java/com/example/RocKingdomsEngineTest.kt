@@ -1570,7 +1570,21 @@ class RocKingdomsEngineTest {
             afterEagleOnly.playerKingdom.settlements.none { it.id == amberStl.id }
         )
 
-        // 4. Ground Army Conquest: Player destroys enemy SETTLEMENT_CENTER with surviving ground troops nearby
+        // 4. Neutral Protection + Ground Army Conquest:
+        // Amber starts NEUTRAL to player, so attacking it without declaring war MUST be blocked by Laws of War.
+        val amberStorage = state.buildings.first {
+            it.ownerKingdomId == "kingdom_amber" && it.type == BuildingType.STORAGE && amberStl.containsPoint(it.centerX, it.centerY)
+        }
+        assertTrue(
+            "Neutral kingdom settlement must be protected before declaring war",
+            wm.peaceWarManager.isBuildingProtectedByDiplomacy(state, Faction.PLAYER, com.example.game.model.PLAYER_KINGDOM_ID, amberStorage)
+        )
+        val warState = wm.declareWarAgainstKingdom(state, "kingdom_amber")
+        assertFalse(
+            "Once war is declared, enemy settlement is no longer protected by diplomacy",
+            wm.peaceWarManager.isBuildingProtectedByDiplomacy(warState, Faction.PLAYER, com.example.game.model.PLAYER_KINGDOM_ID, amberStorage)
+        )
+
         val conqueror = UnitEntity(
             id = "p_conqueror",
             faction = Faction.PLAYER,
@@ -1581,14 +1595,11 @@ class RocKingdomsEngineTest {
             hp = 135f,
             maxHp = 135f
         )
-        val amberStorage = state.buildings.first {
-            it.ownerKingdomId == "kingdom_amber" && it.type == BuildingType.STORAGE && amberStl.containsPoint(it.centerX, it.centerY)
-        }
-        val playerResBefore = state.playerKingdom.resources
+        val playerResBefore = warState.playerKingdom.resources
         val afterConquest = wm.combatManager.updateCombat(
-            state.copy(
-                units = state.units + conqueror,
-                buildings = state.buildings.map { if (it.id == amberCenter.id) it.copy(hp = 0f) else it }
+            warState.copy(
+                units = warState.units + conqueror,
+                buildings = warState.buildings.map { if (it.id == amberCenter.id) it.copy(hp = 0f) else it }
             ),
             0.1f
         )
@@ -1665,4 +1676,212 @@ class RocKingdomsEngineTest {
         assertTrue(restored.playerKingdom.settlements.first().baseTerritory.isSquare)
         assertEquals("kingdom_amber", restored.playerKingdom.settlements.first().originalKingdomId)
     }
+
+    @Test
+    fun strategicWarfareDiplomacyPhasesAndEarlyWarnings() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 7777L)
+
+        // 1. Default diplomacy: Crimson=WAR, Amber & Violet=NEUTRAL
+        assertEquals(
+            com.example.game.model.DiplomaticStance.WAR,
+            wm.diplomacyManager.getStance(state, com.example.game.model.PLAYER_KINGDOM_ID, com.example.game.model.MAIN_ENEMY_KINGDOM_ID)
+        )
+        assertEquals(
+            com.example.game.model.DiplomaticStance.NEUTRAL,
+            wm.diplomacyManager.getStance(state, com.example.game.model.PLAYER_KINGDOM_ID, "kingdom_amber")
+        )
+        assertEquals(
+            com.example.game.model.DiplomaticStance.NEUTRAL,
+            wm.diplomacyManager.getStance(state, com.example.game.model.PLAYER_KINGDOM_ID, "kingdom_violet")
+        )
+
+        // 2. Neutral & allied protection + gate passage for allies
+        val violetStl = state.enemyKingdom.settlements.first { it.ownerKingdomId == "kingdom_violet" }
+        val violetGate = state.buildings.first {
+            it.ownerKingdomId == "kingdom_violet" && it.type == BuildingType.GATE && violetStl.containsPoint(it.centerX, it.centerY)
+        }
+        val pSoldiers = UnitEntity("p_test_mil", Faction.PLAYER, UnitType.INFANTRY, violetGate.centerX, violetGate.centerY, 135f, 135f, ownerKingdomId = com.example.game.model.PLAYER_KINGDOM_ID)
+        state = state.copy(units = state.units + pSoldiers)
+        val blockedAttack = wm.unitManager.issueAttackOrder(state, setOf(pSoldiers.id), violetGate.id, violetGate.centerX, violetGate.centerY)
+        assertTrue(
+            "Player attack on neutral kingdom gate must be blocked",
+            blockedAttack.statusMessageAr.contains("محايدة") || blockedAttack.statusMessageAr.contains("حليفة")
+        )
+
+        // Form temporary alliance with Violet against Crimson
+        state = wm.formAllianceWithKingdom(state, "kingdom_violet", com.example.game.model.MAIN_ENEMY_KINGDOM_ID)
+        assertTrue(wm.diplomacyManager.areAllied(state, com.example.game.model.PLAYER_KINGDOM_ID, "kingdom_violet"))
+        assertFalse(
+            "Allied player units must be allowed to pass through ally's gate",
+            wm.unitManager.isBlockedByFortification(state, Faction.PLAYER, violetGate.centerX, violetGate.centerY, com.example.game.model.PLAYER_KINGDOM_ID)
+        )
+
+        // Expire temporary alliance
+        val expiredAlliance = wm.diplomacyManager.updateRelations(
+            state.copy(elapsedTime = state.elapsedTime + GameConfig.ALLIANCE_DURATION_SEC + 5f)
+        )
+        assertEquals(
+            com.example.game.model.DiplomaticStance.NEUTRAL,
+            wm.diplomacyManager.getStance(expiredAlliance, com.example.game.model.PLAYER_KINGDOM_ID, "kingdom_violet")
+        )
+
+        // 3. Ceasefire protects player against Crimson until expiry
+        var cfState = wm.establishCeasefireWithKingdom(state, com.example.game.model.MAIN_ENEMY_KINGDOM_ID)
+        assertFalse(
+            wm.diplomacyManager.areHostile(cfState, Faction.PLAYER, com.example.game.model.PLAYER_KINGDOM_ID, Faction.ENEMY, com.example.game.model.MAIN_ENEMY_KINGDOM_ID)
+        )
+        cfState = wm.diplomacyManager.updateRelations(
+            cfState.copy(elapsedTime = cfState.elapsedTime + GameConfig.CEASEFIRE_DURATION_SEC + 2f)
+        )
+        assertEquals(
+            com.example.game.model.DiplomaticStance.NEUTRAL,
+            wm.diplomacyManager.getStance(cfState, com.example.game.model.PLAYER_KINGDOM_ID, com.example.game.model.MAIN_ENEMY_KINGDOM_ID)
+        )
+
+        // 4. 7-Phase Strategic War State Machine for kingdom_crimson (with defensive reserve kept home!)
+        val crimsonStl = state.enemyKingdom.settlements.first { it.ownerKingdomId == com.example.game.model.MAIN_ENEMY_KINGDOM_ID }
+        val cx = crimsonStl.baseTerritory.centerX
+        val cy = crimsonStl.baseTerritory.centerY
+        val extraCrimsonArmy = (1..6).map { idx ->
+            UnitEntity("c_extra_$idx", Faction.ENEMY, UnitType.INFANTRY, cx + idx * 0.4f, cy, 135f, 135f, ownerKingdomId = com.example.game.model.MAIN_ENEMY_KINGDOM_ID)
+        }
+        var aiSt = state.copy(
+            elapsedTime = 10f,
+            units = state.units + extraCrimsonArmy,
+            enemyKingdom = state.enemyKingdom.copy(
+                resources = state.enemyKingdom.resources.copy(food = 600, wood = 600, stone = 400, gold = 400)
+            )
+        )
+        // PEACE -> MILITARY_PREPARATION
+        aiSt = wm.aiManager.advanceWarPhase(aiSt, com.example.game.model.MAIN_ENEMY_KINGDOM_ID)
+        assertEquals(com.example.game.model.WarPhase.MILITARY_PREPARATION, aiSt.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.warPhase)
+
+        // MILITARY_PREPARATION -> MOBILIZATION (must keep >= 30% defensive reserve!)
+        aiSt = wm.aiManager.advanceWarPhase(aiSt, com.example.game.model.MAIN_ENEMY_KINGDOM_ID)
+        val mobProfile = aiSt.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!
+        assertEquals(com.example.game.model.WarPhase.MOBILIZATION, mobProfile.warPhase)
+        val totalCrimsonMil = aiSt.units.count { it.effectiveKingdomId == com.example.game.model.MAIN_ENEMY_KINGDOM_ID && it.type.isMilitary }
+        assertTrue("AI must keep at least 30% defensive reserve", mobProfile.reserveCount >= 2)
+        assertTrue("Offensive wave must be strictly smaller than total army", mobProfile.activeAttackerIds.size < totalCrimsonMil)
+
+        // 5. Realistic Fog-of-War Intelligence: hidden mobilization MUST NOT emit alerts!
+        wm.chunkManager.updateActiveWindow(cx, cy, 1)
+        val hiddenFog = aiSt.copy(
+            playerRoc = aiSt.playerRoc.copy(x = 5f, y = 5f),
+            units = aiSt.units.filterNot { it.faction == Faction.PLAYER && it.id == pSoldiers.id }
+        )
+        wm.fogOfWarManager.updateFog(hiddenFog, wm.chunkManager)
+        val intelBeforeReveal = wm.warIntelligenceManager.updateIntelligence(hiddenFog, wm.chunkManager)
+        assertTrue(
+            "Hidden enemy mobilization under fog of war must NOT leak alerts",
+            intelBeforeReveal.warAlerts.none { it.type == com.example.game.model.WarAlertType.MOBILIZING_FORCES }
+        )
+
+        // Move player's Eagle/Roc directly over Crimson's mobilized army -> reveals fog & emits MOBILIZING_FORCES alert!
+        val revealedByEagle = hiddenFog.copy(
+            playerRoc = hiddenFog.playerRoc.copy(x = cx, y = cy)
+        )
+        wm.fogOfWarManager.updateFog(revealedByEagle, wm.chunkManager)
+        val intelAfterReveal = wm.warIntelligenceManager.updateIntelligence(revealedByEagle, wm.chunkManager)
+        assertTrue(
+            "Revealing enemy mobilization with Eagle must emit MOBILIZING_FORCES alert",
+            intelAfterReveal.warAlerts.any { it.type == com.example.game.model.WarAlertType.MOBILIZING_FORCES }
+        )
+        // Alert deduplication: running again immediately must NOT duplicate the alert
+        val intelRepeat = wm.warIntelligenceManager.updateIntelligence(intelAfterReveal, wm.chunkManager)
+        assertEquals(intelAfterReveal.warAlerts.size, intelRepeat.warAlerts.size)
+
+        // MOBILIZATION -> ADVANCE (after staging timeout)
+        aiSt = wm.aiManager.advanceWarPhase(
+            aiSt.copy(elapsedTime = aiSt.elapsedTime + GameConfig.MOBILIZATION_TIMEOUT_SEC + 1f),
+            com.example.game.model.MAIN_ENEMY_KINGDOM_ID
+        )
+        assertEquals(com.example.game.model.WarPhase.ADVANCE, aiSt.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.warPhase)
+
+        // ADVANCE -> ATTACK (when wave nears target)
+        val tgtStl = aiSt.enemyKingdom.settlements.first { it.id == aiSt.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.targetSettlementId }
+        aiSt = aiSt.copy(
+            units = aiSt.units.map { u ->
+                if (u.id in aiSt.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.activeAttackerIds) {
+                    u.copy(x = tgtStl.baseTerritory.centerX + 3f, y = tgtStl.baseTerritory.centerY)
+                } else u
+            }
+        )
+        aiSt = wm.aiManager.advanceWarPhase(aiSt, com.example.game.model.MAIN_ENEMY_KINGDOM_ID)
+        assertEquals(com.example.game.model.WarPhase.ATTACK, aiSt.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.warPhase)
+
+        // ATTACK -> RETREAT (high casualties leave only 1 surviving attacker)
+        val firstAttackerId = aiSt.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.activeAttackerIds.first()
+        val dropIds = aiSt.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.activeAttackerIds.drop(1).toSet()
+        aiSt = aiSt.copy(units = aiSt.units.filterNot { it.id in dropIds })
+        aiSt = wm.aiManager.advanceWarPhase(aiSt, com.example.game.model.MAIN_ENEMY_KINGDOM_ID)
+        assertEquals(com.example.game.model.WarPhase.RETREAT, aiSt.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.warPhase)
+        assertEquals(UnitActivity.RETREATING, aiSt.units.first { it.id == firstAttackerId }.activity)
+
+        // RETREAT -> RECOVERY -> PEACE
+        aiSt = wm.aiManager.advanceWarPhase(
+            aiSt.copy(elapsedTime = aiSt.elapsedTime + 30f),
+            com.example.game.model.MAIN_ENEMY_KINGDOM_ID
+        )
+        assertEquals(com.example.game.model.WarPhase.RECOVERY, aiSt.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.warPhase)
+        aiSt = wm.aiManager.advanceWarPhase(
+            aiSt.copy(elapsedTime = aiSt.elapsedTime + GameConfig.RECOVERY_DURATION_SEC + 2f),
+            com.example.game.model.MAIN_ENEMY_KINGDOM_ID
+        )
+        assertEquals(com.example.game.model.WarPhase.PEACE, aiSt.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.warPhase)
+
+        // 6. Defensive alerts: DEFENSES_BREACHED, SETTLEMENT_CONQUERED, threatenedSettlementIds
+        val pZone = state.expansionZones.first()
+        val pStlCenter = com.example.game.model.Building(
+            id = "p_stl_c", faction = Faction.PLAYER, ownerKingdomId = com.example.game.model.PLAYER_KINGDOM_ID,
+            type = BuildingType.SETTLEMENT_CENTER, tileX = pZone.centerX.toInt() - 1, tileY = pZone.centerY.toInt() - 1,
+            sizeTiles = 3, hp = 0f, maxHp = 900f, buildProgress = 1f, isComplete = true
+        )
+        val pStlWall = com.example.game.model.Building(
+            id = "p_stl_w", faction = Faction.PLAYER, ownerKingdomId = com.example.game.model.PLAYER_KINGDOM_ID,
+            type = BuildingType.WALL, tileX = pZone.centerX.toInt() + 2, tileY = pZone.centerY.toInt(),
+            sizeTiles = 1, hp = 0f, maxHp = 500f, buildProgress = 1f, isComplete = true
+        )
+        val pStl = com.example.game.model.Settlement(
+            id = "p_stl_1", nameAr = "مستوطنة الاختبار", faction = Faction.PLAYER,
+            ownerKingdomId = com.example.game.model.PLAYER_KINGDOM_ID, originalKingdomId = com.example.game.model.PLAYER_KINGDOM_ID,
+            centerBuildingId = pStlCenter.id,
+            baseTerritory = com.example.game.model.Territory(pZone.centerX, pZone.centerY, GameConfig.SETTLEMENT_SQUARE_HALF_SIZE, isSquare = true)
+        )
+        val crimsonInvader = UnitEntity(
+            "c_inv", Faction.ENEMY, UnitType.INFANTRY, pZone.centerX + 1f, pZone.centerY, 135f, 135f,
+            ownerKingdomId = com.example.game.model.MAIN_ENEMY_KINGDOM_ID
+        )
+        val defenseState = wm.combatManager.updateCombat(
+            state.copy(
+                playerKingdom = state.playerKingdom.copy(settlements = listOf(pStl)),
+                buildings = state.buildings + pStlCenter + pStlWall,
+                units = state.units + crimsonInvader
+            ),
+            0.1f
+        )
+        assertTrue(defenseState.warAlerts.any { it.type == com.example.game.model.WarAlertType.DEFENSES_BREACHED })
+        assertTrue(defenseState.warAlerts.any { it.type == com.example.game.model.WarAlertType.SETTLEMENT_CONQUERED })
+
+        // 7. Moshi save/restore preserves diplomaticRelations, warAlerts, detectedIntel, battleLog, and warPhase
+        val moshi = com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+        val adapter = moshi.adapter(com.example.game.model.GameState::class.java)
+        val saveSrc = intelAfterReveal.copy(
+            warAlerts = (intelAfterReveal.warAlerts + defenseState.warAlerts).distinctBy { it.id },
+            battleLog = defenseState.battleLog
+        )
+        val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(saveSrc)))!!
+        assertEquals(saveSrc.diplomaticRelations.size, restored.diplomaticRelations.size)
+        assertTrue(restored.warAlerts.isNotEmpty())
+        assertTrue(restored.detectedIntel.isNotEmpty())
+        assertTrue(restored.battleLog.isNotEmpty())
+        assertEquals(
+            saveSrc.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.warPhase,
+            restored.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.warPhase
+        )
+    }
 }
+

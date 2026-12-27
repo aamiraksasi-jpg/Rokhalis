@@ -9,7 +9,10 @@ import com.example.game.model.PeaceWarState
 import com.example.game.model.UnitActivity
 import com.example.game.model.UnitEntity
 
-class PeaceWarManager(private val territoryManager: TerritoryManager) {
+class PeaceWarManager(
+    private val territoryManager: TerritoryManager,
+    private val diplomacyManager: DiplomacyManager = DiplomacyManager()
+) {
 
     /**
      * Fundamental Kingdom Protection Rules:
@@ -33,6 +36,38 @@ class PeaceWarManager(private val territoryManager: TerritoryManager) {
         if (k.defeated) return false
         return k.peaceWarState == PeaceWarState.PEACE &&
             territoryManager.isInsideMainKingdom(state, target.faction, target.x, target.y)
+    }
+
+    fun isBuildingProtectedByDiplomacy(
+        state: GameState,
+        attackerFaction: Faction,
+        attackerKingdomId: String,
+        target: Building
+    ): Boolean {
+        if (isBuildingProtected(state, target)) return true
+        return diplomacyManager.isProtectedFromAttacker(
+            state,
+            attackerFaction,
+            attackerKingdomId,
+            target.faction,
+            target.ownerKingdomId
+        )
+    }
+
+    fun isUnitProtectedByDiplomacy(
+        state: GameState,
+        attackerFaction: Faction,
+        attackerKingdomId: String,
+        target: UnitEntity
+    ): Boolean {
+        if (isUnitProtected(state, target)) return true
+        return diplomacyManager.isProtectedFromAttacker(
+            state,
+            attackerFaction,
+            attackerKingdomId,
+            target.faction,
+            target.ownerKingdomId
+        )
     }
 
     fun isKingdomExposed(state: GameState, faction: Faction): Boolean {

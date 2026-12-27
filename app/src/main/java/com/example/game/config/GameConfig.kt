@@ -44,6 +44,26 @@ object GameConfig {
     const val MAX_POPULATION_BASE = 14
     const val HOUSE_POPULATION_BONUS = 6
 
+    // Strategic warfare, diplomacy, intelligence & early warning rules
+    const val ALERT_DEDUP_WINDOW_SEC = 28f
+    const val MAX_WAR_ALERTS = 30
+    const val MAX_BATTLE_LOG = 40
+    const val CEASEFIRE_DURATION_SEC = 90f
+    const val ALLIANCE_DURATION_SEC = 120f
+    const val TOWER_DETECTION_RADIUS = 11.5f
+    const val BORDER_WARNING_BUFFER = 5.5f
+    const val SIEGE_ENEMY_THRESHOLD = 3
+    const val RETREAT_CASUALTY_RATIO = 0.55f
+    const val RESERVE_MIN_RATIO = 0.30f
+    const val RECOVERY_DURATION_SEC = 25f
+    const val MOBILIZATION_TIMEOUT_SEC = 18f
+    const val ENEMY_PREP_FOOD = 140
+    const val ENEMY_PREP_WOOD = 140
+    const val ENEMY_PREP_STONE = 90
+    const val ENEMY_PREP_GOLD = 90
+    const val ENEMY_MIN_OFFENSIVE_UNITS = 4
+    const val INTEL_STALE_SEC = 35f
+
     // Storage capacity configuration (per resource type)
     const val BASE_TC_STORAGE_CAPACITY = 750
     val STORAGE_CAPACITY_BY_LEVEL = listOf(600, 1100, 1800, 2700, 3800)

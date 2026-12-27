@@ -93,6 +93,85 @@ enum class PeaceWarState(val labelAr: String) {
     RETURNING_TO_PEACE("عودة للسلام")
 }
 
+enum class DiplomaticStance(val labelAr: String) {
+    WAR("حرب"),
+    NEUTRAL("محايدة"),
+    CEASEFIRE("هدنة"),
+    ALLY("حليفة")
+}
+
+enum class WarPhase(val labelAr: String) {
+    PEACE("سلم وبناء"),
+    MILITARY_PREPARATION("استعداد عسكري"),
+    MOBILIZATION("تعبئة وتجميع"),
+    ADVANCE("تقدّم الجيش"),
+    ATTACK("هجوم واشتباك"),
+    RETREAT("انسحاب تكتيكي"),
+    RECOVERY("إعادة بناء وتعافٍ")
+}
+
+enum class WarAlertType(val titleAr: String, val severity: Int) {
+    PREPARING_WAR("العدو يستعد للحرب", 2),
+    MOBILIZING_FORCES("العدو يجمع قواته العسكرية", 2),
+    BORDER_MOVEMENT("تحركات عسكرية بالقرب من حدودك", 2),
+    ARMY_ADVANCING("جيش معادٍ يتقدم نحو مستوطنتك", 3),
+    SETTLEMENT_UNDER_ATTACK("مستوطنتك تتعرض للهجوم", 3),
+    SETTLEMENT_BESIEGED("العدو يحاصر المستوطنة", 3),
+    DEFENSES_BREACHED("تم اختراق الدفاعات", 3),
+    ENEMY_RETREATING("العدو ينسحب", 1),
+    PREPARING_RECLAIM("العدو يستعد لاستعادة مستوطنته المفقودة", 2),
+    SETTLEMENT_CONQUERED("تم غزو مستوطنتك", 3)
+}
+
+@JsonClass(generateAdapter = true)
+data class DiplomaticRelation(
+    val kingdomA: String,
+    val kingdomB: String,
+    val stance: DiplomaticStance,
+    val updatedAt: Float = 0f,
+    val ceasefireUntil: Float = 0f,
+    val allianceUntil: Float = 0f,
+    val sharedEnemyId: String? = null
+) {
+    fun matches(a: String, b: String): Boolean =
+        (kingdomA == a && kingdomB == b) || (kingdomA == b && kingdomB == a)
+}
+
+@JsonClass(generateAdapter = true)
+data class WarAlert(
+    val id: String,
+    val type: WarAlertType,
+    val messageAr: String,
+    val kingdomId: String? = null,
+    val settlementId: String? = null,
+    val worldX: Float,
+    val worldY: Float,
+    val timestamp: Float,
+    val isActive: Boolean = true
+)
+
+@JsonClass(generateAdapter = true)
+data class DetectedEnemyIntel(
+    val kingdomId: String,
+    val lastSeenAt: Float,
+    val lastSeenX: Float,
+    val lastSeenY: Float,
+    val observedPhase: WarPhase,
+    val observedForceCount: Int,
+    val targetSettlementId: String? = null,
+    val isActiveMovement: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class BattleLogEntry(
+    val id: String,
+    val messageAr: String,
+    val timestamp: Float,
+    val worldX: Float,
+    val worldY: Float,
+    val isCritical: Boolean = false
+)
+
 enum class GameDifficulty(val labelAr: String) {
     EASY("سهل"),
     NORMAL("عادي"),
@@ -431,7 +510,18 @@ data class EnemyKingdomProfile(
     val nextAttackAt: Float = 85f,
     val lastRaidedAt: Float = -999f,
     val isCounterAttacking: Boolean = false,
-    val defeated: Boolean = false
+    val defeated: Boolean = false,
+    val warPhase: WarPhase = WarPhase.PEACE,
+    val warPhaseStartedAt: Float = 0f,
+    val targetSettlementId: String? = null,
+    val targetKingdomId: String? = null,
+    val militaryPower: Int = 0,
+    val reserveCount: Int = 0,
+    val stagingX: Float? = null,
+    val stagingY: Float? = null,
+    val initialWaveSize: Int = 0,
+    val activeAttackerIds: List<String> = emptyList(),
+    val rallyCompleted: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
@@ -577,7 +667,13 @@ data class GameState(
     val marketGoldTimer: Float = 0f,
     val statusMessageAr: String = "ابدأ بتوسيع مملكتك وتطوير طائر الرخ",
     val outcome: MatchOutcome = MatchOutcome.ONGOING,
-    val settings: GraphicsSettings = GraphicsSettings()
+    val settings: GraphicsSettings = GraphicsSettings(),
+    val diplomaticRelations: List<DiplomaticRelation> = emptyList(),
+    val warAlerts: List<WarAlert> = emptyList(),
+    val detectedIntel: List<DetectedEnemyIntel> = emptyList(),
+    val battleLog: List<BattleLogEntry> = emptyList(),
+    val threatenedSettlementIds: List<String> = emptyList(),
+    val activeBattlePoints: List<Vec2> = emptyList()
 ) {
     fun kingdom(faction: Faction): KingdomState =
         if (faction == Faction.PLAYER) playerKingdom else enemyKingdom

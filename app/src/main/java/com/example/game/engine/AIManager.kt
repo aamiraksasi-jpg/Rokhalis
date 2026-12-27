@@ -2,6 +2,8 @@ package com.example.game.engine
 
 import com.example.game.config.GameConfig
 import com.example.game.model.BuildingType
+import com.example.game.model.DiplomaticStance
+import com.example.game.model.EnemyKingdomProfile
 import com.example.game.model.Faction
 import com.example.game.model.GameState
 import com.example.game.model.MAIN_ENEMY_KINGDOM_ID
@@ -10,8 +12,10 @@ import com.example.game.model.PeaceWarState
 import com.example.game.model.ResearchType
 import com.example.game.model.ResourceType
 import com.example.game.model.UnitActivity
+import com.example.game.model.UnitEntity
 import com.example.game.model.UnitType
-import com.example.game.model.areHostile
+import com.example.game.model.WarPhase
+import kotlin.math.ceil
 import kotlin.math.hypot
 
 class AIManager(
@@ -21,7 +25,8 @@ class AIManager(
     private val deploymentManager: DeploymentManager,
     private val researchManager: ResearchManager,
     private val peaceWarManager: PeaceWarManager,
-    private val territoryManager: TerritoryManager = TerritoryManager()
+    private val territoryManager: TerritoryManager = TerritoryManager(),
+    private val diplomacyManager: DiplomacyManager = DiplomacyManager()
 ) {
 
     fun updateAI(state: GameState, chunks: ChunkManager, dt: Float): GameState {
@@ -144,7 +149,7 @@ class AIManager(
 
         // 5. Defend capital territory if any hostile military unit invades inside owned borders
         val invaders = next.units.filter {
-            areHostile(it.faction, it.effectiveKingdomId, Faction.ENEMY, MAIN_ENEMY_KINGDOM_ID) &&
+            diplomacyManager.areHostile(next, it.faction, it.effectiveKingdomId, Faction.ENEMY, MAIN_ENEMY_KINGDOM_ID) &&
                 it.type.isMilitary &&
                 it.activity != UnitActivity.LOADED_IN_ROC &&
                 home.contains(it.x, it.y)
@@ -174,11 +179,15 @@ class AIManager(
             }
         }
 
-        // 6. Enemy Roc scouting & strategic wave deployment (same protection & exposure rules)
+        // 6. Enemy Roc scouting & strategic wave deployment (only when at WAR with player)
+        val mainAtWarWithPlayer = diplomacyManager.areHostile(
+            next, Faction.ENEMY, MAIN_ENEMY_KINGDOM_ID, Faction.PLAYER, PLAYER_KINGDOM_ID
+        )
         val enemyMilitary = next.units.filter { it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID && it.type.isMilitary }
         val hasReadyNest = eBuildings.any { it.type == BuildingType.ROC_NEST && it.isComplete }
 
-        if (next.elapsedTime >= next.aiState.nextAttackAt &&
+        if (mainAtWarWithPlayer &&
+            next.elapsedTime >= next.aiState.nextAttackAt &&
             enemyMilitary.size >= params.minArmyBeforeWar &&
             hasReadyNest &&
             !next.aiState.isAttacking
@@ -223,13 +232,11 @@ class AIManager(
     }
 
     /**
-     * Autonomous multi-kingdom AI loop:
-     * - Collects resources via settlement workers
-     * - Builds houses, warehouses, farms, barracks, towers inside owned square settlements
-     * - Recruits workers & soldiers inside settlements
-     * - Expands onto unclaimed neutral expansion zones by founding new square settlements (no gold land purchasing)
-     * - Defends settlements from intruders
-     * - Attacks rival enemy settlements, player settlements, and reclaims previously lost settlements
+     * Autonomous multi-kingdom strategic AI loop with:
+     * - Economy & fortification building inside owned square settlements
+     * - Strategic military power & defensive reserve tracking (>= 30% kept home)
+     * - 7 logical war phases: PEACE -> MILITARY_PREPARATION -> MOBILIZATION -> ADVANCE -> ATTACK -> RETREAT -> RECOVERY
+     * - Opportunistic diplomacy (neutral kingdoms may declare war or ally against an expanding player)
      */
     private fun updateEnemyKingdomSettlementsAndWarfare(
         state: GameState,
@@ -238,6 +245,20 @@ class AIManager(
         var next = state
         val profiles = next.enemyKingdomProfiles.filter { !it.defeated }
         if (profiles.isEmpty()) return next
+
+        // Opportunistic coalition: if player holds >= 2 conquered enemy settlements, neutral rivals may respond
+        val playerConqueredEnemyStls = next.playerKingdom.settlements.count {
+            it.originalKingdomId != null && it.originalKingdomId != PLAYER_KINGDOM_ID
+        }
+        if (playerConqueredEnemyStls >= 2) {
+            val neutralIds = profiles.map { it.id }.filter {
+                diplomacyManager.getStance(next, PLAYER_KINGDOM_ID, it) == DiplomaticStance.NEUTRAL
+            }
+            if (neutralIds.size >= 2) {
+                next = diplomacyManager.formTemporaryAlliance(next, neutralIds[0], neutralIds[1], PLAYER_KINGDOM_ID)
+                next = diplomacyManager.declareWar(next, neutralIds[0], PLAYER_KINGDOM_ID)
+            }
+        }
 
         for (profile in profiles) {
             val kId = profile.id
@@ -312,14 +333,19 @@ class AIManager(
                     it.effectiveKingdomId == kId && it.type.isMilitary &&
                         hypot(it.x - sx, it.y - sy) <= stl.baseTerritory.radius + 4f
                 }
-                if (localBarracks != null && localBarracks.trainingQueue.isEmpty() && localMil < 5) {
-                    val unitType = if (localMil % 3 == 1) UnitType.ARCHER else UnitType.INFANTRY
+                val desiredMil = if (profile.warPhase == WarPhase.MILITARY_PREPARATION) 7 else 5
+                if (localBarracks != null && localBarracks.trainingQueue.isEmpty() && localMil < desiredMil) {
+                    val unitType = when {
+                        localMil % 4 == 3 -> UnitType.DEMOLITION
+                        localMil % 3 == 1 -> UnitType.ARCHER
+                        else -> UnitType.INFANTRY
+                    }
                     next = buildingManager.queueUnitTraining(next, Faction.ENEMY, localBarracks.id, unitType)
                 }
 
-                // Defend settlement against any hostile intruder (player or rival enemy kingdom)
+                // Defend settlement against any hostile intruder (respecting diplomacy!)
                 val intruder = next.units.firstOrNull {
-                    areHostile(it.faction, it.effectiveKingdomId, Faction.ENEMY, kId) &&
+                    diplomacyManager.areHostile(next, it.faction, it.effectiveKingdomId, Faction.ENEMY, kId) &&
                         it.type.isMilitary &&
                         it.activity != UnitActivity.LOADED_IN_ROC &&
                         stl.containsPoint(it.x, it.y)
@@ -349,7 +375,7 @@ class AIManager(
                 }
             }
 
-            // 3. Territorial expansion: found a new square settlement on an open neutral zone (no land purchase)
+            // 3. Territorial expansion: found a new square settlement on an open neutral zone
             val stlCount = next.enemyKingdom.settlements.count { it.effectiveKingdomId == kId }
             if (stlCount < GameConfig.AI_MAX_SETTLEMENTS &&
                 next.enemyKingdom.resources.wood >= 180 &&
@@ -386,112 +412,389 @@ class AIManager(
                 }
             }
 
-            // 4. Warfare, reclaim lost settlements, rival kingdom raids, and player counterattacks
-            val refreshedProfile = next.enemyKingdomProfiles.find { it.id == kId } ?: continue
-            if (next.elapsedTime >= refreshedProfile.nextAttackAt || refreshedProfile.isCounterAttacking) {
-                val readySoldiers = next.units.filter {
-                    it.effectiveKingdomId == kId &&
-                        it.type.isMilitary &&
-                        it.activity != UnitActivity.LOADED_IN_ROC &&
-                        it.activity != UnitActivity.ATTACKING
-                }
-                val minSqSize = if (refreshedProfile.isCounterAttacking) 2 else 3
-                if (readySoldiers.size >= minSqSize) {
-                    val target = pickAttackTarget(next, kId, refreshedProfile.isCounterAttacking)
-                    if (target != null) {
-                        val raidSize = (readySoldiers.size * 2 / 3).coerceAtLeast(2).coerceAtMost(5)
-                        val raiders = readySoldiers.take(raidSize).map { it.id }.toSet()
-                        next = next.copy(
-                            units = next.units.map { u ->
-                                if (u.id in raiders) {
-                                    u.copy(
-                                        activity = UnitActivity.ATTACKING,
-                                        targetEntityId = target.buildingId,
-                                        targetX = target.x,
-                                        targetY = target.y,
-                                        path = emptyList()
-                                    )
-                                } else u
-                            },
-                            enemyKingdomProfiles = next.enemyKingdomProfiles.map { p ->
-                                if (p.id == kId) {
-                                    p.copy(
-                                        nextAttackAt = next.elapsedTime + GameConfig.ENEMY_KINGDOM_RAID_INTERVAL_SEC,
-                                        isCounterAttacking = false
-                                    )
-                                } else p
-                            }
-                        )
-                    } else {
-                        next = next.copy(
-                            enemyKingdomProfiles = next.enemyKingdomProfiles.map { p ->
-                                if (p.id == kId) {
-                                    p.copy(
-                                        nextAttackAt = next.elapsedTime + 25f,
-                                        isCounterAttacking = false
-                                    )
-                                } else p
-                            }
-                        )
-                    }
-                }
-            }
+            // 4. Strategic 7-phase warfare state machine driven by actual game conditions
+            next = advanceWarPhase(next, kId)
         }
         return next
     }
 
-    private data class RaidTarget(val x: Float, val y: Float, val buildingId: String?)
+    /**
+     * Evaluates military power, economy, reserves, and threats to transition a kingdom through:
+     * PEACE -> MILITARY_PREPARATION -> MOBILIZATION -> ADVANCE -> ATTACK -> RETREAT -> RECOVERY.
+     */
+    fun advanceWarPhase(state: GameState, kingdomId: String): GameState {
+        val profile = state.enemyKingdomProfiles.find { it.id == kingdomId } ?: return state
+        if (profile.defeated) return state
 
-    private fun pickAttackTarget(state: GameState, attackerKingdomId: String, isCounterAttack: Boolean): RaidTarget? {
-        val anchor = state.enemyKingdom.settlements
-            .firstOrNull { it.effectiveKingdomId == attackerKingdomId }
-            ?.baseTerritory
-            ?: state.enemyKingdom.territory
+        val now = state.elapsedTime
+        val ownedUnits = state.units.filter {
+            it.effectiveKingdomId == kingdomId && it.type.isMilitary && it.hp > 0f && it.activity != UnitActivity.LOADED_IN_ROC
+        }
+        val power = computeMilitaryPower(ownedUnits)
+        val minReserve = if (ownedUnits.size >= 2) {
+            ceil(ownedUnits.size * GameConfig.RESERVE_MIN_RATIO).toInt().coerceAtLeast(1)
+        } else ownedUnits.size
 
-        // Priority 1: Reclaim a previously lost settlement that originally belonged to this kingdom
-        val lostOwn = state.allSettlements()
-            .filter { it.originalKingdomId == attackerKingdomId && it.effectiveKingdomId != attackerKingdomId }
-            .minByOrNull { hypot(it.baseTerritory.centerX - anchor.centerX, it.baseTerritory.centerY - anchor.centerY) }
-        if (lostOwn != null) {
-            return RaidTarget(lostOwn.baseTerritory.centerX, lostOwn.baseTerritory.centerY, lostOwn.centerBuildingId)
+        val homeStl = state.enemyKingdom.settlements.firstOrNull { it.effectiveKingdomId == kingdomId }
+        val homeX = homeStl?.baseTerritory?.centerX ?: profile.capitalCenterX
+        val homeY = homeStl?.baseTerritory?.centerY ?: profile.capitalCenterY
+        val res = if (profile.isMainEnemy) state.enemyKingdom.resources else profile.resources.plus(state.enemyKingdom.resources)
+        val hasLostOwnSettlement = state.allSettlements().any {
+            it.originalKingdomId == kingdomId && it.effectiveKingdomId != kingdomId
+        }
+        val hasBarracks = state.buildings.any {
+            it.effectiveKingdomId == kingdomId && it.type == BuildingType.BARRACKS && it.isComplete
+        }
+        val hasResourcesForWar = res.food >= GameConfig.ENEMY_PREP_FOOD &&
+            res.wood >= GameConfig.ENEMY_PREP_WOOD &&
+            res.stone >= GameConfig.ENEMY_PREP_STONE &&
+            res.gold >= GameConfig.ENEMY_PREP_GOLD
+        val target = selectStrategicTarget(state, kingdomId, homeX, homeY, profile.isCounterAttacking)
+        val phaseAge = now - profile.warPhaseStartedAt
+
+        var next = updateProfile(state, kingdomId) {
+            it.copy(militaryPower = power, reserveCount = minReserve)
         }
 
-        // Priority 2: Counterattack player settlements (or exposed capital) after losing a settlement
-        if (isCounterAttack) {
-            val pStl = state.playerKingdom.settlements.minByOrNull {
-                hypot(it.baseTerritory.centerX - anchor.centerX, it.baseTerritory.centerY - anchor.centerY)
+        return when (profile.warPhase) {
+            WarPhase.PEACE -> {
+                val shouldPrepare = target != null && (
+                    profile.isCounterAttacking ||
+                        hasLostOwnSettlement ||
+                        (hasBarracks && ownedUnits.size >= 2 && res.food >= 100 && res.wood >= 100)
+                    )
+                if (shouldPrepare) {
+                    updateProfile(next, kingdomId) {
+                        it.copy(
+                            warPhase = WarPhase.MILITARY_PREPARATION,
+                            warPhaseStartedAt = now,
+                            targetSettlementId = target.settlementId,
+                            targetKingdomId = target.targetKingdomId,
+                            rallyCompleted = false
+                        )
+                    }
+                } else next
             }
-            if (pStl != null) {
-                return RaidTarget(pStl.baseTerritory.centerX, pStl.baseTerritory.centerY, pStl.centerBuildingId)
+
+            WarPhase.MILITARY_PREPARATION -> {
+                if (target == null) {
+                    return updateProfile(next, kingdomId) {
+                        it.copy(warPhase = WarPhase.PEACE, warPhaseStartedAt = now, targetSettlementId = null, targetKingdomId = null)
+                    }
+                }
+                val offensiveAvailable = (ownedUnits.size - minReserve).coerceAtLeast(0)
+                val readyForMobilization = (offensiveAvailable >= GameConfig.ENEMY_MIN_OFFENSIVE_UNITS && hasResourcesForWar) ||
+                    (profile.isCounterAttacking && offensiveAvailable >= 2) ||
+                    (hasLostOwnSettlement && offensiveAvailable >= 3)
+
+                if (readyForMobilization) {
+                    val dirX = target.x - homeX
+                    val dirY = target.y - homeY
+                    val d = hypot(dirX, dirY).coerceAtLeast(1f)
+                    val stagingX = (homeX + (dirX / d) * 6.5f).coerceIn(3f, next.worldWidth - 3f)
+                    val stagingY = (homeY + (dirY / d) * 6.5f).coerceIn(3f, next.worldHeight - 3f)
+
+                    // Select offensive wave while keeping >= minReserve defenders at home
+                    val waveUnits = ownedUnits.sortedBy { hypot(it.x - target.x, it.y - target.y) }
+                        .take(offensiveAvailable.coerceAtLeast(1))
+                    val waveIds = waveUnits.map { it.id }.toSet()
+
+                    next = next.copy(
+                        units = next.units.map { u ->
+                            if (u.id in waveIds) {
+                                u.copy(
+                                    activity = UnitActivity.MOVING,
+                                    targetEntityId = null,
+                                    targetX = stagingX,
+                                    targetY = stagingY,
+                                    path = emptyList()
+                                )
+                            } else u
+                        }
+                    )
+                    updateProfile(next, kingdomId) {
+                        it.copy(
+                            warPhase = WarPhase.MOBILIZATION,
+                            warPhaseStartedAt = now,
+                            targetSettlementId = target.settlementId,
+                            targetKingdomId = target.targetKingdomId,
+                            stagingX = stagingX,
+                            stagingY = stagingY,
+                            activeAttackerIds = waveIds.toList(),
+                            initialWaveSize = waveIds.size,
+                            rallyCompleted = false
+                        )
+                    }
+                } else {
+                    updateProfile(next, kingdomId) {
+                        it.copy(targetSettlementId = target.settlementId, targetKingdomId = target.targetKingdomId)
+                    }
+                }
             }
-            if (state.playerKingdom.peaceWarState == PeaceWarState.WAR && !state.playerKingdom.defeated) {
-                val pTc = state.buildings.find { it.faction == Faction.PLAYER && it.type == BuildingType.TOWN_CENTER }
-                return RaidTarget(state.playerKingdom.territory.centerX, state.playerKingdom.territory.centerY, pTc?.id)
+
+            WarPhase.MOBILIZATION -> {
+                if (target == null) {
+                    return updateProfile(next, kingdomId) {
+                        it.copy(warPhase = WarPhase.RECOVERY, warPhaseStartedAt = now, activeAttackerIds = emptyList())
+                    }
+                }
+                val activeWave = ownedUnits.filter { it.id in profile.activeAttackerIds }
+                if (activeWave.isEmpty()) {
+                    return updateProfile(next, kingdomId) {
+                        it.copy(warPhase = WarPhase.RECOVERY, warPhaseStartedAt = now, activeAttackerIds = emptyList())
+                    }
+                }
+                val sx = profile.stagingX ?: homeX
+                val sy = profile.stagingY ?: homeY
+                val ralliedCount = activeWave.count { hypot(it.x - sx, it.y - sy) <= 5.5f }
+                val enoughStrength = computeMilitaryPower(activeWave) >= (target.defensePower * 0.70f) ||
+                    hasLostOwnSettlement ||
+                    profile.isCounterAttacking
+                val readyToAdvance = (ralliedCount >= (activeWave.size * 2 / 3).coerceAtLeast(1) || phaseAge >= GameConfig.MOBILIZATION_TIMEOUT_SEC) &&
+                    enoughStrength
+
+                if (readyToAdvance) {
+                    val waveIds = activeWave.map { it.id }.toSet()
+                    next = next.copy(
+                        units = next.units.map { u ->
+                            if (u.id in waveIds) {
+                                u.copy(
+                                    activity = UnitActivity.ATTACKING,
+                                    targetEntityId = target.buildingId,
+                                    targetX = target.x,
+                                    targetY = target.y,
+                                    path = emptyList()
+                                )
+                            } else u
+                        }
+                    )
+                    updateProfile(next, kingdomId) {
+                        it.copy(
+                            warPhase = WarPhase.ADVANCE,
+                            warPhaseStartedAt = now,
+                            targetSettlementId = target.settlementId,
+                            targetKingdomId = target.targetKingdomId,
+                            rallyCompleted = true,
+                            isCounterAttacking = false
+                        )
+                    }
+                } else if (!enoughStrength && phaseAge >= GameConfig.MOBILIZATION_TIMEOUT_SEC) {
+                    updateProfile(next, kingdomId) {
+                        it.copy(warPhase = WarPhase.MILITARY_PREPARATION, warPhaseStartedAt = now)
+                    }
+                } else next
+            }
+
+            WarPhase.ADVANCE -> {
+                if (target == null) {
+                    return updateProfile(next, kingdomId) {
+                        it.copy(warPhase = WarPhase.RETREAT, warPhaseStartedAt = now)
+                    }
+                }
+                val activeWave = ownedUnits.filter { it.id in profile.activeAttackerIds }
+                if (activeWave.isEmpty()) {
+                    return updateProfile(next, kingdomId) {
+                        it.copy(warPhase = WarPhase.RECOVERY, warPhaseStartedAt = now, activeAttackerIds = emptyList())
+                    }
+                }
+                val arrived = activeWave.any { hypot(it.x - target.x, it.y - target.y) <= 10.5f }
+                if (arrived) {
+                    updateProfile(next, kingdomId) {
+                        it.copy(warPhase = WarPhase.ATTACK, warPhaseStartedAt = now)
+                    }
+                } else next
+            }
+
+            WarPhase.ATTACK -> {
+                val activeWave = ownedUnits.filter { it.id in profile.activeAttackerIds }
+                val initial = profile.initialWaveSize.coerceAtLeast(1)
+                val casualtiesRatio = 1f - (activeWave.size.toFloat() / initial.toFloat())
+                val targetStillHostile = profile.targetSettlementId?.let { tid ->
+                    state.allSettlements().find { it.id == tid }?.let { stl ->
+                        val tf = if (stl.effectiveKingdomId == PLAYER_KINGDOM_ID) Faction.PLAYER else Faction.ENEMY
+                        diplomacyManager.areHostile(state, Faction.ENEMY, kingdomId, tf, stl.effectiveKingdomId)
+                    } ?: false
+                } ?: (target != null)
+
+                when {
+                    !targetStillHostile || target == null -> {
+                        updateProfile(next, kingdomId) {
+                            it.copy(
+                                warPhase = WarPhase.RECOVERY,
+                                warPhaseStartedAt = now,
+                                activeAttackerIds = emptyList(),
+                                targetSettlementId = null,
+                                nextAttackAt = now + GameConfig.ENEMY_KINGDOM_RAID_INTERVAL_SEC
+                            )
+                        }
+                    }
+                    activeWave.isEmpty() -> {
+                        updateProfile(next, kingdomId) {
+                            it.copy(
+                                warPhase = WarPhase.RECOVERY,
+                                warPhaseStartedAt = now,
+                                activeAttackerIds = emptyList(),
+                                nextAttackAt = now + GameConfig.ENEMY_KINGDOM_RAID_INTERVAL_SEC
+                            )
+                        }
+                    }
+                    casualtiesRatio >= GameConfig.RETREAT_CASUALTY_RATIO || activeWave.size <= 1 -> {
+                        val waveIds = activeWave.map { it.id }.toSet()
+                        next = next.copy(
+                            units = next.units.map { u ->
+                                if (u.id in waveIds) {
+                                    u.copy(
+                                        activity = UnitActivity.RETREATING,
+                                        targetEntityId = null,
+                                        targetX = homeX,
+                                        targetY = homeY,
+                                        path = emptyList()
+                                    )
+                                } else u
+                            }
+                        )
+                        updateProfile(next, kingdomId) {
+                            it.copy(warPhase = WarPhase.RETREAT, warPhaseStartedAt = now)
+                        }
+                    }
+                    else -> next
+                }
+            }
+
+            WarPhase.RETREAT -> {
+                val activeWave = ownedUnits.filter { it.id in profile.activeAttackerIds }
+                val allHome = activeWave.all { hypot(it.x - homeX, it.y - homeY) <= 9.5f }
+                if (activeWave.isEmpty() || allHome || phaseAge >= 25f) {
+                    updateProfile(next, kingdomId) {
+                        it.copy(
+                            warPhase = WarPhase.RECOVERY,
+                            warPhaseStartedAt = now,
+                            activeAttackerIds = emptyList(),
+                            nextAttackAt = now + GameConfig.ENEMY_KINGDOM_RAID_INTERVAL_SEC
+                        )
+                    }
+                } else next
+            }
+
+            WarPhase.RECOVERY -> {
+                if (phaseAge >= GameConfig.RECOVERY_DURATION_SEC) {
+                    updateProfile(next, kingdomId) {
+                        it.copy(
+                            warPhase = WarPhase.PEACE,
+                            warPhaseStartedAt = now,
+                            targetSettlementId = null,
+                            targetKingdomId = null,
+                            activeAttackerIds = emptyList(),
+                            initialWaveSize = 0,
+                            rallyCompleted = false
+                        )
+                    }
+                } else next
             }
         }
+    }
 
-        // Priority 3: Nearest hostile settlement (rival enemy kingdom OR player unprotected settlement)
-        val hostileSettlement = state.allSettlements()
-            .filter { stl ->
-                val targetFaction = if (stl.effectiveKingdomId == PLAYER_KINGDOM_ID) Faction.PLAYER else Faction.ENEMY
-                areHostile(Faction.ENEMY, attackerKingdomId, targetFaction, stl.effectiveKingdomId)
+    private fun computeMilitaryPower(units: List<UnitEntity>): Int = units.sumOf {
+        when (it.type) {
+            UnitType.DEMOLITION -> 4
+            UnitType.ARCHER -> 2
+            UnitType.INFANTRY -> 2
+            UnitType.WORKER -> 0
+        }
+    }
+
+    private data class StrategicTarget(
+        val x: Float,
+        val y: Float,
+        val buildingId: String?,
+        val settlementId: String?,
+        val targetKingdomId: String,
+        val defensePower: Int,
+        val score: Float
+    )
+
+    private fun selectStrategicTarget(
+        state: GameState,
+        attackerKingdomId: String,
+        anchorX: Float,
+        anchorY: Float,
+        isCounterAttack: Boolean
+    ): StrategicTarget? {
+        val candidates = mutableListOf<StrategicTarget>()
+
+        // Evaluate all hostile settlements based on reclaim priority, value, defense strength, and distance
+        state.allSettlements().forEach { stl ->
+            val targetFaction = if (stl.effectiveKingdomId == PLAYER_KINGDOM_ID) Faction.PLAYER else Faction.ENEMY
+            if (!diplomacyManager.areHostile(state, Faction.ENEMY, attackerKingdomId, targetFaction, stl.effectiveKingdomId)) {
+                return@forEach
             }
-            .minByOrNull { hypot(it.baseTerritory.centerX - anchor.centerX, it.baseTerritory.centerY - anchor.centerY) }
-        if (hostileSettlement != null) {
-            return RaidTarget(
-                hostileSettlement.baseTerritory.centerX,
-                hostileSettlement.baseTerritory.centerY,
-                hostileSettlement.centerBuildingId
+            val sx = stl.baseTerritory.centerX
+            val sy = stl.baseTerritory.centerY
+            val dist = hypot(sx - anchorX, sy - anchorY).coerceAtLeast(1f)
+            val defenders = state.units.filter {
+                it.effectiveKingdomId == stl.effectiveKingdomId &&
+                    it.type.isMilitary &&
+                    it.hp > 0f &&
+                    hypot(it.x - sx, it.y - sy) <= stl.baseTerritory.radius + 4f
+            }
+            val towerCount = state.buildings.count {
+                it.effectiveKingdomId == stl.effectiveKingdomId &&
+                    it.type == BuildingType.TOWER && it.hp > 0f &&
+                    stl.containsPoint(it.centerX, it.centerY)
+            }
+            val defPower = computeMilitaryPower(defenders) + towerCount * 3
+            val resourceValue = (stl.storedResources.gold + stl.storedResources.wood + stl.storedResources.stone) / 50f
+            val reclaimBonus = if (stl.originalKingdomId == attackerKingdomId) 80f else 0f
+            val counterBonus = if (isCounterAttack && stl.effectiveKingdomId == PLAYER_KINGDOM_ID) 45f else 0f
+            val score = reclaimBonus + counterBonus + resourceValue + 40f - (defPower * 2.5f) - (dist * 0.45f)
+
+            candidates.add(
+                StrategicTarget(
+                    x = sx,
+                    y = sy,
+                    buildingId = stl.centerBuildingId,
+                    settlementId = stl.id,
+                    targetKingdomId = stl.effectiveKingdomId,
+                    defensePower = defPower,
+                    score = score
+                )
             )
         }
 
-        // Priority 4: Attack player's exposed main kingdom if in WAR
-        if (state.playerKingdom.peaceWarState == PeaceWarState.WAR && !state.playerKingdom.defeated) {
+        // Consider exposed player capital only if at WAR with player and player kingdom is NOT protected by Peace
+        if (diplomacyManager.areHostile(state, Faction.ENEMY, attackerKingdomId, Faction.PLAYER, PLAYER_KINGDOM_ID) &&
+            state.playerKingdom.peaceWarState == PeaceWarState.WAR &&
+            !state.playerKingdom.defeated
+        ) {
             val pTc = state.buildings.find { it.faction == Faction.PLAYER && it.type == BuildingType.TOWN_CENTER }
-            return RaidTarget(state.playerKingdom.territory.centerX, state.playerKingdom.territory.centerY, pTc?.id)
+            val px = state.playerKingdom.territory.centerX
+            val py = state.playerKingdom.territory.centerY
+            val pDef = computeMilitaryPower(state.units.filter { it.faction == Faction.PLAYER && it.type.isMilitary })
+            candidates.add(
+                StrategicTarget(
+                    x = px,
+                    y = py,
+                    buildingId = pTc?.id,
+                    settlementId = null,
+                    targetKingdomId = PLAYER_KINGDOM_ID,
+                    defensePower = pDef,
+                    score = (if (isCounterAttack) 35f else 5f) - hypot(px - anchorX, py - anchorY) * 0.5f
+                )
+            )
         }
-        return null
+
+        return candidates.maxByOrNull { it.score }
     }
+
+    private fun updateProfile(
+        state: GameState,
+        kingdomId: String,
+        transform: (EnemyKingdomProfile) -> EnemyKingdomProfile
+    ): GameState = state.copy(
+        enemyKingdomProfiles = state.enemyKingdomProfiles.map { p ->
+            if (p.id == kingdomId) transform(p) else p
+        }
+    )
 
     private fun tryPlaceInSettlement(
         state: GameState,

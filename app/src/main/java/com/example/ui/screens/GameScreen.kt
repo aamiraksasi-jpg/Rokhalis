@@ -268,6 +268,16 @@ fun GameScreen(
                     }
                 }
 
+                // Active tappable early-warning alert banner (tapping locates threat on map)
+                val latestActiveAlert = gameState.warAlerts.firstOrNull { it.isActive }
+                if (latestActiveAlert != null && uiState.activePanel == ActivePanel.NONE) {
+                    com.example.ui.components.ActiveAlertBanner(
+                        alert = latestActiveAlert,
+                        onLocate = { viewModel.focusAlert(latestActiveAlert.id) },
+                        onOpenOverview = { viewModel.setPanel(ActivePanel.WAR_OVERVIEW) }
+                    )
+                }
+
                 // Live status toast pill
                 AnimatedVisibility(visible = uiState.toastAr != null && uiState.activePanel == ActivePanel.NONE) {
                     uiState.toastAr?.let { msg ->
@@ -329,6 +339,8 @@ fun GameScreen(
                 onOpenBuild = { viewModel.setPanel(ActivePanel.BUILD) },
                 onPlantTree = { viewModel.setCommandMode(CommandMode.PLANT_TREE) },
                 onOpenSettlements = { viewModel.setPanel(ActivePanel.SETTLEMENTS) },
+                onOpenWarOverview = { viewModel.setPanel(ActivePanel.WAR_OVERVIEW) },
+                activeAlertsCount = gameState.warAlerts.count { it.isActive },
                 onOpenResearch = { viewModel.setPanel(ActivePanel.RESEARCH) },
                 onOpenRoc = { viewModel.setPanel(ActivePanel.ROC) },
                 onSelectAllMilitary = { viewModel.selectAllMilitary() },
@@ -604,6 +616,19 @@ fun GameScreen(
                             },
                             onInvadeSettlement = { stlId -> viewModel.invadeSettlement(stlId) },
                             onFoundNewSettlement = { viewModel.startFoundSettlement() },
+                            onClose = { viewModel.setPanel(ActivePanel.NONE) }
+                        )
+                        ActivePanel.WAR_OVERVIEW -> com.example.ui.components.WarOverviewPanel(
+                            gameState = gameState,
+                            onDeclareWar = { viewModel.declareWarAgainstKingdom(it) },
+                            onNegotiatePeace = { viewModel.negotiatePeaceWithKingdom(it) },
+                            onCeasefire = { viewModel.establishCeasefireWithKingdom(it) },
+                            onFormAlliance = { allyId, enemyId -> viewModel.formAllianceWithKingdom(allyId, enemyId) },
+                            onFocusPoint = { x, y ->
+                                viewModel.jumpCameraTo(x, y)
+                                viewModel.setPanel(ActivePanel.NONE)
+                            },
+                            onFocusAlert = { viewModel.focusAlert(it) },
                             onClose = { viewModel.setPanel(ActivePanel.NONE) }
                         )
                         ActivePanel.NONE -> Unit
