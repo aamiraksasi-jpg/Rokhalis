@@ -34,7 +34,7 @@ import com.example.ui.theme.StoneMasonryDark
 import kotlin.math.sin
 
 /**
- * Empire Earth 2001–inspired procedural architectural building renderer.
+ * Procedural classic-strategy building renderer (original art).
  * Every building type evolves visibly in silhouette, materials, turrets, and banners
  * as its level increases (1 -> 2 -> 3+).
  */
@@ -80,6 +80,22 @@ fun DrawScope.drawClassicBuilding(
             size = Size(w * 0.96f, h * 0.92f),
             cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
         )
+    }
+
+    // Paved yard under the main buildings
+    if (b.type == BuildingType.TOWN_CENTER || b.type == BuildingType.SETTLEMENT_CENTER || b.type == BuildingType.BARRACKS) {
+        val cell = w / 7f
+        for (row in -1..7) {
+            for (col in -1..7) {
+                val k = (row * 31 + col * 17 + 100) % 3
+                val tone = if (k == 0) Color(0xFF9A8F78) else if (k == 1) Color(0xFF877D68) else Color(0xFF7A715E)
+                drawOval(
+                    tone.copy(alpha = 0.75f * alpha),
+                    Offset(topLeft.x + col * cell + (row and 1) * cell * 0.4f, topLeft.y + row * cell),
+                    Size(cell * 0.92f, cell * 0.80f)
+                )
+            }
+        }
     }
 
     when (b.type) {
@@ -327,7 +343,16 @@ private fun DrawScope.drawHouse(
         lineTo(tl.x + w * 0.94f, topY + 2f)
         close()
     }
-    drawPath(rPath, color = roof)
+    drawPath(rPath, color = Color(0xFFB8934F).copy(alpha = alpha))
+    for (i in 0..12) {
+        val t = i / 12f
+        drawLine(
+            Color(0xFF7A5C2C).copy(alpha = alpha * 0.8f),
+            Offset(tl.x + w * 0.50f, tl.y + h * 0.16f),
+            Offset(tl.x + w * (0.09f + 0.82f * t), topY),
+            strokeWidth = 1.4f
+        )
+    }
     drawPath(rPath, color = outline, style = Stroke(1.8f))
 
     // Chimney on level 2+
@@ -600,6 +625,11 @@ private fun DrawScope.drawWatchTower(
     drawPath(shaft, brush = Brush.horizontalGradient(listOf(wall, wallDark), tl.x + w * 0.2f, tl.x + w * 0.8f))
     drawPath(shaft, color = outline, style = Stroke(1.8f))
 
+    for (row in 1..6) {
+        val y = tl.y + h * (0.90f - row * 0.09f)
+        drawLine(outline.copy(alpha = 0.30f), Offset(tl.x + w * 0.25f, y), Offset(tl.x + w * 0.75f, y), strokeWidth = 1f)
+    }
+
     // Arrow slit windows
     drawRect(Color(0xFF1F1711).copy(alpha = alpha), Offset(tl.x + w * 0.47f, tl.y + h * 0.46f - heightBoost * 0.4f), Size(w * 0.06f, h * 0.20f))
 
@@ -691,6 +721,15 @@ private fun DrawScope.drawWall(
     drawLine(outline.copy(alpha = 0.45f), Offset(tl.x + w * 0.50f, tl.y + h * 0.18f), Offset(tl.x + w * 0.50f, tl.y + h * 0.42f), strokeWidth = 1.2f)
     drawLine(outline.copy(alpha = 0.45f), Offset(tl.x + w * 0.28f, tl.y + h * 0.42f), Offset(tl.x + w * 0.28f, tl.y + h * 0.72f), strokeWidth = 1.2f)
     drawLine(outline.copy(alpha = 0.45f), Offset(tl.x + w * 0.74f, tl.y + h * 0.42f), Offset(tl.x + w * 0.74f, tl.y + h * 0.72f), strokeWidth = 1.2f)
+
+    for (row in 0..4) {
+        val y = tl.y + h * (0.40f + row * 0.08f)
+        drawLine(outline.copy(alpha = 0.30f), Offset(tl.x + w * 0.05f, y), Offset(tl.x + w * 0.95f, y), strokeWidth = 1f)
+        for (col in 0..4) {
+            val x = tl.x + w * (0.10f + col * 0.19f + (row % 2) * 0.09f)
+            drawLine(outline.copy(alpha = 0.30f), Offset(x, y), Offset(x, y + h * 0.08f), strokeWidth = 1f)
+        }
+    }
 
     // Battlements / crenellations
     drawBattlements(tl.x + w * 0.04f, tl.y + h * 0.18f, w * 0.92f, h * 0.16f, bodyColor, outline, if (level >= 2) 3 else 2)

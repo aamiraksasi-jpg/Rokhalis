@@ -27,7 +27,7 @@ class PathfindingManager {
         startY: Float,
         goalX: Float,
         goalY: Float,
-        maxNodes: Int = 600
+        maxNodes: Int = 900
     ): List<Vec2> {
         val sx = startX.toInt().coerceIn(0, chunks.worldWidth - 1)
         val sy = startY.toInt().coerceIn(0, chunks.worldHeight - 1)

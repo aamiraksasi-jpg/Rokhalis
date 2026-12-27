@@ -63,10 +63,8 @@ fun DrawScope.drawClassicTerrainTile(
     val subtle = hash / 255f
     val base = when (tile) {
         TerrainType.GRASSLAND -> when {
-            subtle > 0.72f -> Color(0xFF6F8A3E)
-            subtle > 0.44f -> Color(0xFF6A853B)
-            subtle > 0.18f -> Color(0xFF678239)
-            else -> Color(0xFF6D883D)
+            subtle > 0.5f -> Color(0xFF65793A)
+            else -> Color(0xFF627638)
         }
         TerrainType.FOREST -> if (subtle > 0.5f) Color(0xFF3F6A32) else Color(0xFF375F2C)
         TerrainType.AGRICULTURAL -> if (subtle > 0.5f) AgriSoil else Color(0xFF908441)
@@ -78,6 +76,25 @@ fun DrawScope.drawClassicTerrainTile(
     drawRect(color = base, topLeft = Offset(sx, sy), size = Size(tilePx + 0.9f, tilePx + 0.9f))
 
     if (!highQ) return
+    // Ground grain: skipped when zoomed out to keep the frame rate up
+    if (tilePx >= 30f && (tile == TerrainType.GRASSLAND || tile == TerrainType.FOREST || tile == TerrainType.AGRICULTURAL)) {
+        var h = (tx * 92821) xor (ty * 68917)
+        repeat(5) { i ->
+            h = h * 1103515245 + 12345
+            val px = sx + ((h ushr 8) and 0xFF) / 255f * tilePx
+            val py = sy + ((h ushr 16) and 0xFF) / 255f * tilePx
+            val speck = when (i) {
+                0 -> Color(0x55A89A5C)
+                1, 2 -> Color(0x4D3F5224)
+                else -> Color(0x408FA052)
+            }
+            drawCircle(speck, radius = tilePx * (0.04f + (h and 3) * 0.015f), center = Offset(px, py))
+        }
+        if (tile == TerrainType.GRASSLAND && hash % 13 == 0) {
+            // Bare earth patch that spills over the tile edge to soften the grid
+            drawOval(Color(0x408A6E42), Offset(sx - tilePx * 0.2f, sy + tilePx * 0.2f), Size(tilePx * 1.4f, tilePx * 0.8f))
+        }
+    }
     when (tile) {
         TerrainType.GRASSLAND -> {
             if (hash % 11 == 0) {
@@ -409,24 +426,30 @@ private fun DrawScope.drawLayeredTree(
     drawLine(Color(0xFF3E2614), Offset(pos.x - trunkW * 0.4f, pos.y + rad * 0.05f), Offset(pos.x - rad * 0.35f, pos.y - rad * 0.25f), strokeWidth = 2.2f)
     drawLine(Color(0xFF3E2614), Offset(pos.x + trunkW * 0.4f, pos.y + rad * 0.05f), Offset(pos.x + rad * 0.32f, pos.y - rad * 0.22f), strokeWidth = 2.2f)
 
-    val isConifer = hash % 3 == 0 && !node.isPlantedTree
+    val isConifer = hash % 3 != 1 && !node.isPlantedTree
     if (isConifer) {
-        // Layered pine / cypress silhouette
-        val dark = Color(0xFF1D4D23)
-        val mid = Color(0xFF2B6E33)
-        val light = Color(0xFF439148)
-        for (tier in 0..2) {
-            val ty = pos.y - rad * (0.10f + tier * 0.36f)
-            val tw = rad * (1.02f - tier * 0.22f)
-            val th = rad * 0.72f
-            val path = Path().apply {
-                moveTo(pos.x - tw + sway * tier, ty + th * 0.35f)
-                lineTo(pos.x + sway * (tier + 1), ty - th * 0.65f)
-                lineTo(pos.x + tw + sway * tier, ty + th * 0.35f)
+        // Tall pine: five ragged tiers, lit from the left
+        for (tier in 0..4) {
+            val ty = pos.y + rad * 0.30f - rad * tier * 0.40f
+            val tw = rad * (0.86f - tier * 0.14f)
+            val th = rad * 0.70f
+            val tipX = pos.x + sway * tier * 0.5f
+            val shadowSide = Path().apply {
+                moveTo(tipX, ty - th)
+                lineTo(tipX + tw, ty)
+                lineTo(tipX + tw * 0.45f, ty - th * 0.10f)
+                lineTo(tipX, ty + th * 0.12f)
                 close()
             }
-            drawPath(path, color = if (tier == 0) dark else if (tier == 1) mid else light)
-            drawPath(path, color = Color(0xFF143518), style = Stroke(1.0f))
+            val litSide = Path().apply {
+                moveTo(tipX, ty - th)
+                lineTo(tipX - tw, ty)
+                lineTo(tipX - tw * 0.45f, ty - th * 0.10f)
+                lineTo(tipX, ty + th * 0.12f)
+                close()
+            }
+            drawPath(shadowSide, color = Color(0xFF1F3D22))
+            drawPath(litSide, color = if (tier % 2 == 0) Color(0xFF3B6332) else Color(0xFF45703A))
         }
     } else {
         // Lush broad-leaf oak/olive tree with 3-tier shaded foliage clusters

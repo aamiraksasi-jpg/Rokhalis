@@ -44,8 +44,8 @@ class TerrainGenerator(private val seed: Long) {
             smoothNoise(x, y, 4f, salt + 73L) * 0.15f
     }
 
-    fun playerHomeCenter(): Pair<Float, Float> = 18f to (GameConfig.WORLD_HEIGHT * 0.5f)
-    fun enemyHomeCenter(): Pair<Float, Float> = (GameConfig.WORLD_WIDTH - 19f) to (GameConfig.WORLD_HEIGHT * 0.5f)
+    fun playerHomeCenter(): Pair<Float, Float> = 26f to (GameConfig.WORLD_HEIGHT * 0.5f)
+    fun enemyHomeCenter(): Pair<Float, Float> = (GameConfig.WORLD_WIDTH - 27f) to (GameConfig.WORLD_HEIGHT * 0.5f)
 
     fun generateTile(tx: Int, ty: Int): TerrainType {
         val (px, py) = playerHomeCenter()
@@ -153,7 +153,7 @@ class TerrainGenerator(private val seed: Long) {
         }
 
         // Rich wild deposits spread across the procedural world (rewarding scouting & Roc exploration)
-        for (i in 0 until 100) {
+        for (i in 0 until 180) {
             val tx = rng.nextInt(5, worldW - 5)
             val ty = rng.nextInt(5, worldH - 5)
             if (hypot(tx - px, ty - py) < 12f || hypot(tx - ex, ty - ey) < 12f) continue
@@ -208,10 +208,10 @@ class TerrainGenerator(private val seed: Long) {
 
         val templates = listOf(
             // Open neutral strategic resource zones for founding new settlements
-            com.example.game.model.ResourceZoneType.FERTILE_FARM to (72f to 46f),
-            com.example.game.model.ResourceZoneType.GOLD_RICH to (72f to 67f),
-            com.example.game.model.ResourceZoneType.FOREST_RICH to (22f to 21f),
-            com.example.game.model.ResourceZoneType.STONE_RICH to (22f to 91f)
+            com.example.game.model.ResourceZoneType.FERTILE_FARM to (96f to 59f),
+            com.example.game.model.ResourceZoneType.GOLD_RICH to (96f to 86f),
+            com.example.game.model.ResourceZoneType.FOREST_RICH to (30f to 27f),
+            com.example.game.model.ResourceZoneType.STONE_RICH to (30f to 117f)
         )
 
         templates.forEach { (zone, pos) ->

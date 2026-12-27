@@ -145,139 +145,51 @@ fun TopResourceHud(
         PeaceWarState.RETURNING_TO_PEACE -> AmberReturning
     }
 
-    Surface(
-        color = CarvedStoneDark.copy(alpha = 0.94f),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.8.dp, BronzeBevel),
-        modifier = modifier.fillMaxWidth()
+    Row(
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ResourceBadge("🌾", "${res.food}", BrightGold)
+        ResourceBadge("🪵", "${res.wood}", Color(0xFFD7A86E))
+        ResourceBadge("🪨", "${res.stone}", Color(0xFFCFD8DC))
+        ResourceBadge("⚔", "${res.iron}", Color(0xFFB0BEC5))
+        ResourceBadge("🟠", "${res.copper}", Color(0xFFF2A66B))
+        ResourceBadge("⬛", "${res.coal}", Color(0xFF9EA7B3))
+        ResourceBadge("🪙", "${res.gold}", RoyalGold)
+        ResourceBadge("👥", "$popUsed/${gameState.playerKingdom.populationCap}", ParchmentText)
+
+        // Shield colour shows the state: green = peace, red = war, amber = returning
+        IconButton(
+            onClick = { if (peaceState == PeaceWarState.PEACE) onDeclareWar() else onRequestPeace() },
+            modifier = Modifier.testTag("peace_war_toggle_btn")
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                // 7 Resources + Storage Capacity + Population
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ResourceBadge("🌾", "${res.food}", BrightGold)
-                    ResourceBadge("🪵", "${res.wood}", Color(0xFFD7A86E))
-                    ResourceBadge("🪨", "${res.stone}", Color(0xFFCFD8DC))
-                    ResourceBadge("⚔", "${res.iron}", Color(0xFFB0BEC5))
-                    ResourceBadge("🟠", "${res.copper}", Color(0xFFF2A66B))
-                    ResourceBadge("⬛", "${res.coal}", Color(0xFF9EA7B3))
-                    ResourceBadge("🪙", "${res.gold}", RoyalGold)
-                    Surface(color = SlateSurface, shape = RoundedCornerShape(8.dp)) {
-                        Text(
-                            "سعة: $storageCap",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MutedSand,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                        )
-                    }
-                    Surface(color = SlateSurface, shape = RoundedCornerShape(8.dp)) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(Icons.Default.Group, contentDescription = "السكان", tint = LapisGlow, modifier = Modifier.size(14.dp))
-                            Text("$popUsed/${gameState.playerKingdom.populationCap}", style = MaterialTheme.typography.labelSmall, color = ParchmentText)
-                        }
-                    }
-                }
-            }
-
-            // Explicit Peace / War / Returning_to_Peace Status & Quick Toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Surface(
-                    onClick = {
-                        when (peaceState) {
-                            PeaceWarState.PEACE -> onDeclareWar()
-                            PeaceWarState.WAR -> onRequestPeace()
-                            PeaceWarState.RETURNING_TO_PEACE -> onRequestPeace()
-                        }
-                    },
-                    color = statusColor.copy(alpha = 0.22f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, statusColor),
-                    modifier = Modifier.testTag("peace_war_toggle_btn")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            if (peaceState == PeaceWarState.WAR) Icons.Default.Warning else Icons.Default.Security,
-                            contentDescription = null,
-                            tint = statusColor,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        val label = when {
-                            peaceState == PeaceWarState.PEACE -> "محمية (سلام) • إعلان الحرب"
-                            peaceState == PeaceWarState.WAR && peaceCooldownSec > 0 -> "تحذير: المملكة مكشوفة! • هدنة بعد ${peaceCooldownSec}ث"
-                            peaceState == PeaceWarState.WAR -> "تحذير: المملكة مكشوفة! (حرب) • طلب سلام"
-                            peaceState == PeaceWarState.RETURNING_TO_PEACE -> {
-                                val parts = buildList {
-                                    if (outsideMilitaryCount > 0) add("$outsideMilitaryCount بالخارج")
-                                    if (peaceCooldownSec > 0) add("${peaceCooldownSec}ث")
-                                }
-                                if (parts.isNotEmpty()) "عودة للحماية (${parts.joinToString(" • ")})" else "جاري استعادة الحماية..."
-                            }
-                            else -> peaceState.labelAr
-                        }
-                        Text(label, style = MaterialTheme.typography.labelSmall, color = statusColor, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    // Speed toggle
-                    Surface(
-                        onClick = onToggleSpeed,
-                        color = SlateSurface,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.testTag("speed_toggle_btn")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.FastForward, contentDescription = "سرعة اللعبة", tint = BrightGold, modifier = Modifier.size(15.dp))
-                            Text("${simSpeed}x", style = MaterialTheme.typography.labelSmall, color = BrightGold)
-                        }
-                    }
-
-                    IconButton(onClick = onToggleSound, modifier = Modifier.testTag("sound_toggle_btn")) {
-                        Icon(
-                            if (gameState.settings.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
-                            contentDescription = if (gameState.settings.soundEnabled) "كتم الصوت" else "تشغيل الصوت",
-                            tint = if (gameState.settings.soundEnabled) BrightGold else MutedSand
-                        )
-                    }
-
-                    IconButton(onClick = onPause, modifier = Modifier.testTag("pause_button")) {
-                        Icon(
-                            if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                            contentDescription = "إيقاف مؤقت",
-                            tint = ParchmentText
-                        )
-                    }
-                }
-            }
+            Icon(
+                if (peaceState == PeaceWarState.WAR) Icons.Default.Warning else Icons.Default.Security,
+                contentDescription = peaceState.labelAr,
+                tint = statusColor
+            )
+        }
+        Row(
+            modifier = Modifier.clickable { onToggleSpeed() }.padding(6.dp).testTag("speed_toggle_btn"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.FastForward, contentDescription = "سرعة اللعبة", tint = BrightGold, modifier = Modifier.size(18.dp))
+            Text("${simSpeed}x", style = MaterialTheme.typography.labelSmall, color = BrightGold)
+        }
+        IconButton(onClick = onToggleSound, modifier = Modifier.testTag("sound_toggle_btn")) {
+            Icon(
+                if (gameState.settings.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                contentDescription = "الصوت",
+                tint = if (gameState.settings.soundEnabled) BrightGold else MutedSand
+            )
+        }
+        IconButton(onClick = onPause, modifier = Modifier.testTag("pause_button")) {
+            Icon(
+                if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                contentDescription = "إيقاف مؤقت",
+                tint = ParchmentText
+            )
         }
     }
 }
@@ -286,7 +198,14 @@ fun TopResourceHud(
 private fun ResourceBadge(icon: String, value: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(icon, style = MaterialTheme.typography.labelSmall)
-        Text(value, style = MaterialTheme.typography.labelLarge, color = color, fontWeight = FontWeight.Bold)
+        Text(
+            value,
+            style = MaterialTheme.typography.labelLarge.copy(
+                shadow = androidx.compose.ui.graphics.Shadow(Color.Black, Offset(1.5f, 1.5f), 4f)
+            ),
+            color = color,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
@@ -323,8 +242,8 @@ fun MinimapPanel(
             val sy = size.height / gameState.worldHeight
 
             // Sample terrain in steps of 2 tiles for ultra-fast mobile minimap drawing
-            for (ty in 0 until gameState.worldHeight step 2) {
-                for (tx in 0 until gameState.worldWidth step 2) {
+            for (ty in 0 until gameState.worldHeight step 3) {
+                for (tx in 0 until gameState.worldWidth step 3) {
                     if (chunkManager.getFog(tx, ty) == FogState.UNEXPLORED) continue
                     val col = when (chunkManager.getTerrain(tx, ty)) {
                         TerrainType.RIVER, TerrainType.LAKE -> WaterDeep
@@ -332,7 +251,7 @@ fun MinimapPanel(
                         TerrainType.MOUNTAIN -> MountainBase
                         else -> GrassBase
                     }
-                    drawRect(col, Offset(tx * sx, ty * sy), Size(sx * 2.2f, sy * 2.2f))
+                    drawRect(col, Offset(tx * sx, ty * sy), Size(sx * 3.3f, sy * 3.3f))
                 }
             }
 
@@ -453,42 +372,14 @@ fun IdleWorkersButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val active = idleCount > 0
-    val accent = if (active) BrightGold else MutedSand
-    Surface(
-        onClick = onClick,
-        color = if (active) ObsidianPanel else ObsidianPanel.copy(alpha = 0.85f),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.2.dp, if (active) BrightGold else BronzeEdge.copy(alpha = 0.55f)),
-        modifier = modifier
-            .height(48.dp)
-            .testTag("idle_workers_btn")
+    val accent = if (idleCount > 0) BrightGold else MutedSand
+    Row(
+        modifier = modifier.clickable { onClick() }.padding(8.dp).testTag("idle_workers_btn"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(Icons.Default.PersonSearch, contentDescription = "العمال غير النشطين", tint = accent, modifier = Modifier.size(18.dp))
-            Text(
-                "العمال غير النشطين",
-                style = MaterialTheme.typography.labelLarge,
-                color = if (active) ParchmentText else MutedSand,
-                fontWeight = FontWeight.Bold
-            )
-            Surface(
-                color = if (active) RoyalGold else SlateSurface,
-                shape = CircleShape
-            ) {
-                Text(
-                    "$idleCount",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (active) ObsidianSolid else MutedSand,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                )
-            }
-        }
+        Icon(Icons.Default.PersonSearch, contentDescription = "العمال غير النشطين", tint = accent, modifier = Modifier.size(22.dp))
+        Text("$idleCount", style = MaterialTheme.typography.labelLarge, color = accent, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -505,30 +396,39 @@ fun BottomCommandBar(
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = WalnutWoodDark.copy(alpha = 0.95f),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.8.dp, BronzeBevel),
-        modifier = modifier
+    val open = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    // Hides itself a few seconds after being opened
+    androidx.compose.runtime.LaunchedEffect(open.value) {
+        if (open.value) {
+            kotlinx.coroutines.delay(6000L)
+            open.value = false
+        }
+    }
+    fun closing(action: () -> Unit): () -> Unit = {
+        open.value = false
+        action()
+    }
+
+    Row(
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CmdChip("بناء", Icons.Default.Build, RoyalGold, "cmd_build_btn", onOpenBuild)
-            CmdChip("غرس شجر", Icons.Default.Park, EmeraldPeace, "cmd_plant_tree_btn", onPlantTree)
-            CmdChip("المستوطنات", Icons.Default.Flag, BrightGold, "cmd_settlements_btn", onOpenSettlements)
-            CmdChip("أبحاث", Icons.Default.Science, LapisGlow, "cmd_research_btn", onOpenResearch)
-            CmdChip("الرخ", Icons.Default.FlightTakeoff, SkyRocGlow, "cmd_roc_btn") {
+        CmdChip("الأوامر", if (open.value) Icons.Default.Close else Icons.Default.Menu, BrightGold, "cmd_toggle_btn") {
+            open.value = !open.value
+        }
+        if (open.value) {
+            CmdChip("بناء", Icons.Default.Build, RoyalGold, "cmd_build_btn", closing(onOpenBuild))
+            CmdChip("غرس شجر", Icons.Default.Park, EmeraldPeace, "cmd_plant_tree_btn", closing(onPlantTree))
+            CmdChip("المستوطنات", Icons.Default.Flag, BrightGold, "cmd_settlements_btn", closing(onOpenSettlements))
+            CmdChip("أبحاث", Icons.Default.Science, LapisGlow, "cmd_research_btn", closing(onOpenResearch))
+            CmdChip("الرخ", Icons.Default.FlightTakeoff, SkyRocGlow, "cmd_roc_btn", closing {
                 onFocusRoc()
                 onOpenRoc()
-            }
-            CmdChip("الجيش", Icons.Default.Shield, CrimsonEnemy, "cmd_select_army_btn", onSelectAllMilitary)
-            CmdChip("العمال", Icons.Default.Group, EmeraldPeace, "cmd_select_workers_btn", onSelectAllWorkers)
-            CmdChip("القائمة", Icons.Default.Menu, ParchmentText, "cmd_menu_btn", onOpenMenu)
+            })
+            CmdChip("الجيش", Icons.Default.Shield, CrimsonEnemy, "cmd_select_army_btn", closing(onSelectAllMilitary))
+            CmdChip("العمال", Icons.Default.Group, EmeraldPeace, "cmd_select_workers_btn", closing(onSelectAllWorkers))
+            CmdChip("القائمة", Icons.Default.Settings, ParchmentText, "cmd_menu_btn", closing(onOpenMenu))
         }
     }
 }
@@ -543,20 +443,12 @@ private fun CmdChip(
 ) {
     Surface(
         onClick = onClick,
-        color = CarvedStoneMid,
-        shape = RoundedCornerShape(7.dp),
-        border = BorderStroke(1.2.dp, BronzeEdge),
-        modifier = Modifier
-            .height(48.dp)
-            .testTag(tag)
+        color = WalnutWoodDark.copy(alpha = 0.75f),
+        shape = CircleShape,
+        modifier = Modifier.size(46.dp).testTag(tag)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, color = ParchmentText)
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
         }
     }
 }
@@ -588,7 +480,7 @@ fun BuildingSelectionCard(
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.8.dp, accentBorder),
         modifier = Modifier
-            .widthIn(max = 335.dp)
+            .widthIn(max = 270.dp)
             .padding(6.dp)
             .testTag("building_info_card")
     ) {
@@ -927,7 +819,7 @@ fun ResourceSiteInfoCard(
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.8.dp, if (node.isFixedKingdomMine) RoyalGold else BronzeBevel),
         modifier = Modifier
-            .widthIn(max = 335.dp)
+            .widthIn(max = 270.dp)
             .padding(6.dp)
             .testTag("resource_site_info_card")
     ) {

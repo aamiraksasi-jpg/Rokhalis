@@ -11,15 +11,15 @@ import com.example.game.model.UnitType
 object GameConfig {
     // World & Chunking (configurable, no artificial visible border inside active view)
     const val CHUNK_SIZE = 16
-    const val WORLD_CHUNKS_X = 9
-    const val WORLD_CHUNKS_Y = 7
+    const val WORLD_CHUNKS_X = 12
+    const val WORLD_CHUNKS_Y = 9
     const val WORLD_WIDTH = CHUNK_SIZE * WORLD_CHUNKS_X
     const val WORLD_HEIGHT = CHUNK_SIZE * WORLD_CHUNKS_Y
     const val ACTIVE_CHUNK_RADIUS = 3
     const val TILE_PIXEL_SIZE = 44f
 
     // Territory & Peace/War Rules (expansion occurs via founding & conquering settlements)
-    const val INITIAL_TERRITORY_RADIUS = 16f
+    const val INITIAL_TERRITORY_RADIUS = 20f
     const val SETTLEMENT_SQUARE_HALF_SIZE = 7.5f
     const val REMOTE_SETTLEMENT_RADIUS = 7.5f
 
@@ -34,7 +34,7 @@ object GameConfig {
     const val SETTLEMENT_CONQUEST_LOOT_FOOD = 60
     const val AI_MAX_SETTLEMENTS = 4
     const val ENEMY_KINGDOM_AI_INTERVAL_SEC = 4.0f
-    const val ENEMY_KINGDOM_RAID_INTERVAL_SEC = 70f
+    const val ENEMY_KINGDOM_RAID_INTERVAL_SEC = 50f
     const val PEACE_COMBAT_COOLDOWN_SEC = 5.0f
     const val MIN_WAR_DURATION_SEC = 10.0f
     const val STORAGE_DESTRUCTION_LOSS_RATIO = 0.25f
@@ -94,13 +94,13 @@ object GameConfig {
     )
 
     val INITIAL_ENEMY_RESOURCES = ResourceAmounts(
-        food = 240,
-        wood = 260,
-        stone = 160,
-        iron = 90,
-        gold = 100,
-        copper = 35,
-        coal = 25
+        food = 600,
+        wood = 650,
+        stone = 450,
+        iron = 250,
+        gold = 300,
+        copper = 90,
+        coal = 70
     )
 
     data class ResourceDef(
@@ -395,8 +395,8 @@ object GameConfig {
     )
 
     val AI_DIFFICULTY: Map<GameDifficulty, AIDifficultyParams> = mapOf(
-        GameDifficulty.EASY to AIDifficultyParams(4.5f, 0.8f, 9, 175f, 5),
-        GameDifficulty.NORMAL to AIDifficultyParams(3.0f, 1.0f, 6, 125f, 7),
-        GameDifficulty.HARD to AIDifficultyParams(2.0f, 1.25f, 5, 90f, 9)
+        GameDifficulty.EASY to AIDifficultyParams(4.0f, 0.9f, 8, 150f, 6),
+        GameDifficulty.NORMAL to AIDifficultyParams(2.2f, 1.2f, 7, 100f, 10),
+        GameDifficulty.HARD to AIDifficultyParams(1.5f, 1.5f, 6, 70f, 14)
     )
 }

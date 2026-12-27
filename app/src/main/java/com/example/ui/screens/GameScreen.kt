@@ -23,6 +23,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +98,15 @@ fun GameScreen(
         gameState.resourceNodes.find { it.id == id }
     }
 
+    val showSettlements = remember { mutableStateOf(false) }
+    val showMap = remember { mutableStateOf(false) }
+    LaunchedEffect(uiState.toastAr) {
+        if (uiState.toastAr != null) {
+            kotlinx.coroutines.delay(2500L)
+            viewModel.dismissToast()
+        }
+    }
+
     BackHandler {
         when {
             uiState.pendingWarWarning != null -> viewModel.cancelPendingDeployment()
@@ -133,8 +149,8 @@ fun GameScreen(
             val isCompactHeight = maxHeight < 420.dp
             val minimapReservedEnd = if (isPortrait) 0.dp else 140.dp
             val cardBottomPadding = if (isPortrait) 64.dp else 56.dp
-            val cardMaxHeight = (maxHeight - if (isCompactHeight) 122.dp else 142.dp).coerceAtLeast(130.dp)
-            val modalMaxHeight = (maxHeight - 16.dp).coerceAtLeast(200.dp)
+            val cardMaxHeight = (maxHeight * 0.55f).coerceAtLeast(130.dp)
+            val modalMaxHeight = (maxHeight * 0.75f).coerceAtLeast(200.dp)
 
             // TOP: Compact single-row Resource bar + Idle Workers button in landscape
             Column(
@@ -211,63 +227,6 @@ fun GameScreen(
                     CommandModeBanner(uiState.commandMode) { viewModel.cancelCommandMode() }
                 }
 
-                // Clear vulnerability / returning-to-peace / enemy-exposed status banners
-                if (gameState.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.WAR && !gameState.playerKingdom.defeated) {
-                    Surface(
-                        color = com.example.ui.theme.CrimsonEnemy.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.2.dp, BrightGold),
-                        modifier = Modifier.testTag("kingdom_vulnerable_banner")
-                    ) {
-                        Text(
-                            "تحذير: مملكتك مكشوفة للغزو والهجوم حتى يعود جيشك ويستقر الوضع",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = com.example.ui.theme.ParchmentText,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
-                } else if (gameState.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.RETURNING_TO_PEACE && !gameState.playerKingdom.defeated) {
-                    val details = buildList {
-                        if (outsideCount > 0) add("قوات بالخارج: $outsideCount")
-                        if (peaceCooldownSec > 0) add("مهلة السلام: ${peaceCooldownSec}ث")
-                    }.joinToString(" • ")
-                    Surface(
-                        color = com.example.ui.theme.AmberReturning.copy(alpha = 0.94f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.2.dp, CarvedStoneDark),
-                        modifier = Modifier.testTag("kingdom_returning_banner")
-                    ) {
-                        Text(
-                            if (details.isNotEmpty()) "عودة للحماية ($details) — تجنّب القتال لاستعادة السلام"
-                            else "عودة للحماية: انتظر هدوء القتال لاستعادة السلام الكامل",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CarvedStoneDark,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
-                } else if (
-                    gameState.enemyKingdom.peaceWarState == com.example.game.model.PeaceWarState.WAR &&
-                    !gameState.enemyKingdom.defeated &&
-                    gameState.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.PEACE
-                ) {
-                    Surface(
-                        color = com.example.ui.theme.AmberReturning.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.2.dp, CarvedStoneDark),
-                        modifier = Modifier.testTag("enemy_exposed_banner")
-                    ) {
-                        Text(
-                            "المملكة المعادية مكشوفة الآن بسبب خروج جيشها!",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CarvedStoneDark,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
                 // Live status toast pill
                 AnimatedVisibility(visible = uiState.toastAr != null && uiState.activePanel == ActivePanel.NONE) {
                     uiState.toastAr?.let { msg ->
@@ -289,7 +248,13 @@ fun GameScreen(
 
                 // Quick Settlement switcher pills (appear once player founds external settlements)
                 if (gameState.playerKingdom.settlements.isNotEmpty() && uiState.activePanel == ActivePanel.NONE) {
-                    Row(
+                    IconButton(
+                        onClick = { showSettlements.value = !showSettlements.value },
+                        modifier = Modifier.align(Alignment.Start)
+                    ) {
+                        Icon(Icons.Default.Flag, contentDescription = "المستوطنات", tint = BrightGold)
+                    }
+                    if (showSettlements.value) Row(
                         modifier = Modifier
                             .align(Alignment.Start)
                             .horizontalScroll(rememberScrollState()),
@@ -313,16 +278,23 @@ fun GameScreen(
                 }
             }
 
-            // BOTTOM-END: Interactive Minimap (compact on short landscape screens, lifted on portrait)
-            MinimapPanel(
-                gameState = gameState,
-                chunkManager = worldManager.chunkManager,
-                camera = uiState.camera,
-                onJump = { wx, wy -> viewModel.jumpCameraTo(wx, wy) },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(bottom = if (isPortrait) 64.dp else 0.dp)
-            )
+            // BOTTOM-END: minimap stays hidden until its icon is tapped
+            Column(
+                modifier = Modifier.align(Alignment.BottomEnd),
+                horizontalAlignment = Alignment.End
+            ) {
+                if (showMap.value) {
+                    MinimapPanel(
+                        gameState = gameState,
+                        chunkManager = worldManager.chunkManager,
+                        camera = uiState.camera,
+                        onJump = { wx, wy -> viewModel.jumpCameraTo(wx, wy) }
+                    )
+                }
+                IconButton(onClick = { showMap.value = !showMap.value }) {
+                    Icon(Icons.Default.Map, contentDescription = "الخريطة", tint = BrightGold)
+                }
+            }
 
             // BOTTOM-CENTER / BOTTOM-START: Quick one-handed RTS Command Bar (never overlaps Minimap)
             BottomCommandBar(
@@ -337,7 +309,7 @@ fun GameScreen(
                 onOpenMenu = { viewModel.setPanel(ActivePanel.PAUSE) },
                 modifier = Modifier
                     .align(if (isPortrait) Alignment.BottomCenter else Alignment.BottomStart)
-                    .padding(end = minimapReservedEnd)
+                    .padding(end = 56.dp)
             )
 
             // BOTTOM-START (lifted cleanly above command bar): Contextual Selection Card
@@ -383,7 +355,7 @@ fun GameScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, BrightGold),
                                 modifier = Modifier
-                                    .widthIn(max = 350.dp)
+                                    .widthIn(max = 290.dp)
                                     .padding(4.dp)
                                     .testTag("roc_quick_card")
                             ) {
@@ -434,7 +406,7 @@ fun GameScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.8.dp, BronzeBevel),
                                 modifier = Modifier
-                                    .widthIn(max = 365.dp)
+                                    .widthIn(max = 290.dp)
                                     .padding(4.dp)
                             ) {
                                 Column(
@@ -466,11 +438,6 @@ fun GameScreen(
                                         }
                                     }
                                     if (!hasMilitary) {
-                                        Text(
-                                            "انقر على الأرض للتحرك، المورد للجمع، أو مبنى متضرر للإصلاح",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = ParchmentText
-                                        )
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Button(
                                                 onClick = { viewModel.orderStop() },
@@ -533,11 +500,6 @@ fun GameScreen(
                                                 modifier = Modifier.height(48.dp).testTag("cmd_reload_roc_btn")
                                             ) { Text("تحميل بالرخ", style = MaterialTheme.typography.labelSmall) }
                                         }
-                                        Text(
-                                            "انقر مباشرة على عدو لتنفيذ هجوم مباشر، أو على الأرض للتحرك",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = ParchmentText
-                                        )
                                     }
                                 }
                             }
@@ -550,7 +512,8 @@ fun GameScreen(
             if (uiState.activePanel != ActivePanel.NONE) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.Center)
+                        .align(Alignment.CenterEnd)
+                        .widthIn(max = 320.dp)
                         .heightIn(max = modalMaxHeight)
                 ) {
                     when (uiState.activePanel) {

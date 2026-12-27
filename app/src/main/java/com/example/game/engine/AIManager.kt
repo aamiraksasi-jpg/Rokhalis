@@ -45,6 +45,19 @@ class AIManager(
         params: GameConfig.AIDifficultyParams
     ): GameState {
         var next = state
+        val income = (14 * params.gatherBonus).toInt()
+        val stock = next.enemyKingdom.resources
+        next = next.copy(
+            enemyKingdom = next.enemyKingdom.copy(
+                resources = stock.copy(
+                    food = stock.food + income,
+                    wood = stock.wood + income,
+                    stone = stock.stone + income / 2,
+                    iron = stock.iron + income / 2,
+                    gold = stock.gold + income / 2
+                )
+            )
+        )
         val home = next.enemyKingdom.territory
         val eBuildings = next.buildings.filter { it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID }
         val eUnits = next.units.filter { it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID }
@@ -117,6 +130,9 @@ class AIManager(
         else if (popUsed >= next.enemyKingdom.populationCap - 2 && houses < 4) tryBuildNearHome(BuildingType.HOUSE, -5, -4)
         else if (barracks == null) tryBuildNearHome(BuildingType.BARRACKS, -5, 2)
         else if (tower < 1) tryBuildNearHome(BuildingType.TOWER, -8, -1)
+        else if (homeBuildings.count { it.type == BuildingType.BARRACKS } < 2) tryBuildNearHome(BuildingType.BARRACKS, -9, 6)
+        else if (tower < 2) tryBuildNearHome(BuildingType.TOWER, -10, -7)
+        else if (tower < 3) tryBuildNearHome(BuildingType.TOWER, -10, 8)
         else if (nest == null) tryBuildNearHome(BuildingType.ROC_NEST, 4, 4)
         else if (farms < 2) tryBuildNearHome(BuildingType.FARM, 5, 1)
 
@@ -125,15 +141,17 @@ class AIManager(
         if (tc != null && tc.trainingQueue.isEmpty() && workerCount < params.maxWorkers) {
             next = buildingManager.queueUnitTraining(next, Faction.ENEMY, tc.id, UnitType.WORKER)
         }
-        val readyBarracks = homeBuildings.find { it.type == BuildingType.BARRACKS && it.isComplete }
-        if (readyBarracks != null && readyBarracks.trainingQueue.size < 2) {
-            val mil = eUnits.filter { it.type.isMilitary }
+        val readyBarracksList = homeBuildings.filter { it.type == BuildingType.BARRACKS && it.isComplete }
+        readyBarracksList.forEach { barracksBuilding ->
+            val current = next.buildings.find { it.id == barracksBuilding.id } ?: return@forEach
+            if (current.trainingQueue.size >= 3) return@forEach
+            val mil = next.units.filter { it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID && it.type.isMilitary }
             val pick = when {
-                mil.count { it.type == UnitType.DEMOLITION } < 1 && mil.size >= 3 -> UnitType.DEMOLITION
+                mil.count { it.type == UnitType.DEMOLITION } < mil.size / 6 -> UnitType.DEMOLITION
                 mil.count { it.type == UnitType.ARCHER } < mil.count { it.type == UnitType.INFANTRY } -> UnitType.ARCHER
                 else -> UnitType.INFANTRY
             }
-            next = buildingManager.queueUnitTraining(next, Faction.ENEMY, readyBarracks.id, pick)
+            next = buildingManager.queueUnitTraining(next, Faction.ENEMY, current.id, pick)
         }
 
         // 4. Periodic research & Roc upgrades
@@ -150,7 +168,7 @@ class AIManager(
                 home.contains(it.x, it.y)
         }
         if (invaders.isNotEmpty()) {
-            val threat = invaders.first()
+            val threat = invaders.minByOrNull { hypot(it.x - home.centerX, it.y - home.centerY) } ?: invaders.first()
             val defenderIds = next.units.filter {
                 it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID &&
                     it.type.isMilitary &&
@@ -178,15 +196,68 @@ class AIManager(
         val enemyMilitary = next.units.filter { it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID && it.type.isMilitary }
         val hasReadyNest = eBuildings.any { it.type == BuildingType.ROC_NEST && it.isComplete }
 
+        if (!next.playerKingdom.defeated &&
+            next.playerKingdom.peaceWarState == PeaceWarState.PEACE &&
+            next.elapsedTime >= params.attackIntervalSec * 2.5f &&
+            next.elapsedTime >= next.aiState.nextAttackAt &&
+            !next.aiState.isAttacking &&
+            hasReadyNest &&
+            enemyMilitary.size >= params.minArmyBeforeWar
+        ) {
+            next = peaceWarManager.declareWar(next, Faction.ENEMY)
+        }
+
+        // Landed raiders pick targets by priority: soldiers, towers, barracks, then the rest
+        if (next.playerKingdom.peaceWarState != PeaceWarState.PEACE) {
+            val base = next.playerKingdom.territory
+            val soldiers = next.units.filter {
+                it.faction == Faction.PLAYER && it.type.isMilitary &&
+                    it.activity != UnitActivity.LOADED_IN_ROC && base.contains(it.x, it.y)
+            }
+            val structures = next.buildings.filter {
+                it.faction == Faction.PLAYER && base.contains(it.centerX, it.centerY) &&
+                    it.type != BuildingType.FARM
+            }
+            next = next.copy(
+                units = next.units.map { u ->
+                    val raider = u.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID && u.type.isMilitary &&
+                        u.activity == UnitActivity.IDLE && base.contains(u.x, u.y)
+                    if (!raider) return@map u
+                    val soldier = soldiers.filter { hypot(it.x - u.x, it.y - u.y) < 9f }
+                        .minByOrNull { hypot(it.x - u.x, it.y - u.y) }
+                    val building = structures.minByOrNull {
+                        val rank = when (it.type) {
+                            BuildingType.TOWER -> 0f
+                            BuildingType.BARRACKS -> 6f
+                            else -> 14f
+                        }
+                        rank + hypot(it.centerX - u.x, it.centerY - u.y)
+                    }
+                    val id = soldier?.id ?: building?.id ?: return@map u
+                    u.copy(
+                        activity = UnitActivity.ATTACKING,
+                        targetEntityId = id,
+                        targetX = soldier?.x ?: building?.centerX,
+                        targetY = soldier?.y ?: building?.centerY,
+                        path = emptyList()
+                    )
+                }
+            )
+        }
+
         if (next.elapsedTime >= next.aiState.nextAttackAt &&
-            enemyMilitary.size >= params.minArmyBeforeWar &&
+            enemyMilitary.size >= params.minArmyBeforeWar + (next.aiState.waveCounter * 2).coerceAtMost(14) &&
             hasReadyNest &&
             !next.aiState.isAttacking
         ) {
             next = deploymentManager.loadMilitaryUnitsIntoRoc(next, Faction.ENEMY)
             val pHome = next.playerKingdom.territory
             val playerProtected = next.playerKingdom.peaceWarState == PeaceWarState.PEACE && !next.playerKingdom.defeated
-            val targetSettlement = if (playerProtected) next.playerKingdom.settlements.firstOrNull() else null
+            val targetSettlement = if (playerProtected) {
+                next.playerKingdom.settlements.minByOrNull { stl ->
+                    next.units.count { it.faction == Faction.PLAYER && it.type.isMilitary && stl.containsPoint(it.x, it.y) }
+                }
+            } else null
             val dropX = when {
                 targetSettlement != null -> targetSettlement.baseTerritory.centerX.coerceIn(4f, next.worldWidth - 4f)
                 playerProtected -> (pHome.centerX + pHome.radius + 1.5f).coerceIn(4f, next.worldWidth - 4f)
@@ -294,7 +365,7 @@ class AIManager(
                     next = tryPlaceInSettlement(next, chunks, kId, BuildingType.HOUSE, sx - 4, sy - 3, sx, sy)
                 } else if (localStorage < 1 && next.enemyKingdom.resources.wood >= 60) {
                     next = tryPlaceInSettlement(next, chunks, kId, BuildingType.STORAGE, sx + 3, sy - 3, sx, sy)
-                } else if (localTowers < 2 && next.enemyKingdom.resources.stone >= 95 && next.enemyKingdom.resources.wood >= 50) {
+                } else if (localTowers < 3 && next.enemyKingdom.resources.stone >= 95 && next.enemyKingdom.resources.wood >= 50) {
                     next = tryPlaceInSettlement(next, chunks, kId, BuildingType.TOWER, sx + 4, sy + 2, sx, sy)
                 } else if (localBarracks == null && next.enemyKingdom.resources.wood >= 100 && next.enemyKingdom.resources.stone >= 60) {
                     next = tryPlaceInSettlement(next, chunks, kId, BuildingType.BARRACKS, sx - 4, sy + 2, sx, sy)
@@ -312,7 +383,7 @@ class AIManager(
                     it.effectiveKingdomId == kId && it.type.isMilitary &&
                         hypot(it.x - sx, it.y - sy) <= stl.baseTerritory.radius + 4f
                 }
-                if (localBarracks != null && localBarracks.trainingQueue.isEmpty() && localMil < 5) {
+                if (localBarracks != null && localBarracks.trainingQueue.isEmpty() && localMil < 9) {
                     val unitType = if (localMil % 3 == 1) UnitType.ARCHER else UnitType.INFANTRY
                     next = buildingManager.queueUnitTraining(next, Faction.ENEMY, localBarracks.id, unitType)
                 }

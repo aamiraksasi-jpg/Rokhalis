@@ -143,5 +143,5 @@ class TerritoryManager {
         state.allSettlements().firstOrNull { it.containsPoint(x, y) }
 
     fun expandTerritory(territory: Territory, bonusRadius: Float): Territory =
-        territory.copy(radius = (territory.radius + bonusRadius).coerceAtMost(30f))
+        territory.copy(radius = (territory.radius + bonusRadius).coerceAtMost(36f))
 }
