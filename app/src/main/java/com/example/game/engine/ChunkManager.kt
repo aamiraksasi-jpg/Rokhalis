@@ -41,6 +41,7 @@ class ChunkManager(
     private val activeChunks = HashMap<ChunkCoord, ChunkData>()
     private val archivedSnapshots = HashMap<ChunkCoord, ChunkSnapshot>()
 
+    @Synchronized
     fun restoreSnapshots(snapshots: List<ChunkSnapshot>) {
         activeChunks.clear()
         archivedSnapshots.clear()
@@ -49,6 +50,7 @@ class ChunkManager(
         }
     }
 
+    @Synchronized
     fun exportAllModifiedOrExplored(): List<ChunkSnapshot> {
         val out = HashMap<ChunkCoord, ChunkSnapshot>(archivedSnapshots)
         activeChunks.forEach { (coord, data) ->
@@ -59,6 +61,7 @@ class ChunkManager(
         return out.values.toList()
     }
 
+    @Synchronized
     fun ensureChunk(cx: Int, cy: Int): ChunkData {
         val coord = ChunkCoord(cx, cy)
         activeChunks[coord]?.let { return it }
@@ -86,6 +89,7 @@ class ChunkManager(
         return created
     }
 
+    @Synchronized
     fun updateActiveWindow(centerTileX: Float, centerTileY: Float, radiusChunks: Int = GameConfig.ACTIVE_CHUNK_RADIUS) {
         val maxCx = (worldWidth - 1) / GameConfig.CHUNK_SIZE
         val maxCy = (worldHeight - 1) / GameConfig.CHUNK_SIZE
@@ -112,6 +116,7 @@ class ChunkManager(
         }
     }
 
+    @Synchronized
     fun getTerrain(tx: Int, ty: Int): TerrainType {
         if (tx < 0 || ty < 0 || tx >= worldWidth || ty >= worldHeight) return TerrainType.MOUNTAIN
         val cx = tx / GameConfig.CHUNK_SIZE
@@ -121,6 +126,7 @@ class ChunkManager(
         return ensureChunk(cx, cy).tileAt(lx, ly)
     }
 
+    @Synchronized
     fun setTerrain(tx: Int, ty: Int, type: TerrainType) {
         if (tx < 0 || ty < 0 || tx >= worldWidth || ty >= worldHeight) return
         val cx = tx / GameConfig.CHUNK_SIZE
@@ -130,6 +136,7 @@ class ChunkManager(
         ensureChunk(cx, cy).setTile(lx, ly, type)
     }
 
+    @Synchronized
     fun getFog(tx: Int, ty: Int): FogState {
         if (tx < 0 || ty < 0 || tx >= worldWidth || ty >= worldHeight) return FogState.UNEXPLORED
         val cx = tx / GameConfig.CHUNK_SIZE
@@ -139,6 +146,7 @@ class ChunkManager(
         return ensureChunk(cx, cy).fogAt(lx, ly)
     }
 
+    @Synchronized
     fun setFog(tx: Int, ty: Int, state: FogState) {
         if (tx < 0 || ty < 0 || tx >= worldWidth || ty >= worldHeight) return
         val cx = tx / GameConfig.CHUNK_SIZE
@@ -148,6 +156,7 @@ class ChunkManager(
         ensureChunk(cx, cy).setFog(lx, ly, state)
     }
 
+    @Synchronized
     fun peekFog(tx: Int, ty: Int): FogState {
         if (tx < 0 || ty < 0 || tx >= worldWidth || ty >= worldHeight) return FogState.EXPLORED
         val cx = tx / GameConfig.CHUNK_SIZE
@@ -163,6 +172,7 @@ class ChunkManager(
         return FogState.UNEXPLORED
     }
 
+    @Synchronized
     fun forEachActiveChunk(block: (ChunkData) -> Unit) {
         activeChunks.values.forEach(block)
     }

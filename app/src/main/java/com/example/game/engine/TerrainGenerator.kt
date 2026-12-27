@@ -44,8 +44,8 @@ class TerrainGenerator(private val seed: Long) {
             smoothNoise(x, y, 4f, salt + 73L) * 0.15f
     }
 
-    fun playerHomeCenter(): Pair<Float, Float> = 18f to (GameConfig.WORLD_HEIGHT * 0.5f)
-    fun enemyHomeCenter(): Pair<Float, Float> = (GameConfig.WORLD_WIDTH - 19f) to (GameConfig.WORLD_HEIGHT * 0.5f)
+    fun playerHomeCenter(): Pair<Float, Float> = (GameConfig.WORLD_WIDTH * 0.125f) to (GameConfig.WORLD_HEIGHT * 0.5f)
+    fun enemyHomeCenter(): Pair<Float, Float> = (GameConfig.WORLD_WIDTH * 0.875f) to (GameConfig.WORLD_HEIGHT * 0.5f)
 
     fun generateTile(tx: Int, ty: Int): TerrainType {
         val (px, py) = playerHomeCenter()
@@ -54,17 +54,20 @@ class TerrainGenerator(private val seed: Long) {
         val distE = hypot(tx - ex, ty - ey)
 
         // Keep starting kingdoms lush and walkable with clear central building flats
-        if (distP < 9f || distE < 9f) {
-            return if (distP < 5.5f || distE < 5.5f) TerrainType.GRASSLAND
+        if (distP < 10.5f || distE < 10.5f) {
+            return if (distP < 6.0f || distE < 6.0f) TerrainType.GRASSLAND
             else if (fbm(tx.toFloat(), ty.toFloat(), 11L) > 0.58f) TerrainType.AGRICULTURAL
             else TerrainType.GRASSLAND
         }
 
-        // Winding central river splitting the map horizontally (with walkable crossing / Roc flying over!)
+        // Winding central river splitting the map with 3 wide walkable crossings (center, north, south)
         val riverCenterX = GameConfig.WORLD_WIDTH * 0.5f +
-            sin(ty * 0.11f + (seed % 100) * 0.06f) * 6.5f
+            sin(ty * 0.085f + (seed % 100) * 0.06f) * (GameConfig.WORLD_WIDTH * 0.045f)
         val riverDist = abs(tx - riverCenterX)
-        if (riverDist < 1.9f && abs(ty - GameConfig.WORLD_HEIGHT * 0.5f) > 5.5f) {
+        val nearCenterFord = abs(ty - GameConfig.WORLD_HEIGHT * 0.5f) <= 6.5f
+        val nearNorthFord = abs(ty - GameConfig.WORLD_HEIGHT * 0.22f) <= 4.5f
+        val nearSouthFord = abs(ty - GameConfig.WORLD_HEIGHT * 0.78f) <= 4.5f
+        if (riverDist < 2.2f && !nearCenterFord && !nearNorthFord && !nearSouthFord) {
             return TerrainType.RIVER
         }
 
@@ -152,11 +155,12 @@ class TerrainGenerator(private val seed: Long) {
             addCluster(hx + sign * 4, hy + 9, ResourceType.COAL, 4, 2)
         }
 
-        // Rich wild deposits spread across the procedural world (rewarding scouting & Roc exploration)
-        for (i in 0 until 48) {
+        // Rich wild deposits spread evenly across the 192x144 procedural world
+        val wildClusterAttempts = ((worldW * worldH) / 220).coerceAtLeast(48)
+        for (i in 0 until wildClusterAttempts) {
             val tx = rng.nextInt(5, worldW - 5)
             val ty = rng.nextInt(5, worldH - 5)
-            if (hypot(tx - px, ty - py) < 12f || hypot(tx - ex, ty - ey) < 12f) continue
+            if (hypot(tx - px, ty - py) < 13f || hypot(tx - ex, ty - ey) < 13f) continue
             val t = generateTile(tx, ty)
             if (!t.walkable) continue
             when (t) {
@@ -207,11 +211,15 @@ class TerrainGenerator(private val seed: Long) {
         val half = GameConfig.SETTLEMENT_SQUARE_HALF_SIZE
 
         val templates = listOf(
-            // Open neutral strategic resource zones for founding new settlements
-            com.example.game.model.ResourceZoneType.FERTILE_FARM to (48f to 33f),
-            com.example.game.model.ResourceZoneType.GOLD_RICH to (48f to 48f),
-            com.example.game.model.ResourceZoneType.FOREST_RICH to (15f to 15f),
-            com.example.game.model.ResourceZoneType.STONE_RICH to (15f to 65f)
+            // Balanced neutral strategic resource zones distributed symmetrically across 192x144
+            com.example.game.model.ResourceZoneType.FERTILE_FARM to (worldW * 0.50f to worldH * 0.36f),
+            com.example.game.model.ResourceZoneType.GOLD_RICH to (worldW * 0.50f to worldH * 0.64f),
+            com.example.game.model.ResourceZoneType.FOREST_RICH to (worldW * 0.14f to worldH * 0.18f),
+            com.example.game.model.ResourceZoneType.STONE_RICH to (worldW * 0.14f to worldH * 0.82f),
+            com.example.game.model.ResourceZoneType.GOLD_RICH to (worldW * 0.31f to worldH * 0.50f),
+            com.example.game.model.ResourceZoneType.STONE_RICH to (worldW * 0.69f to worldH * 0.50f),
+            com.example.game.model.ResourceZoneType.FOREST_RICH to (worldW * 0.86f to worldH * 0.16f),
+            com.example.game.model.ResourceZoneType.FERTILE_FARM to (worldW * 0.86f to worldH * 0.84f)
         )
 
         templates.forEach { (zone, pos) ->

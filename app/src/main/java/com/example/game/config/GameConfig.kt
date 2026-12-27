@@ -9,13 +9,13 @@ import com.example.game.model.ResourceZoneType
 import com.example.game.model.UnitType
 
 object GameConfig {
-    // World & Chunking (configurable, no artificial visible border inside active view)
+    // World & Chunking (192x144 tiles, lazy chunking keeps memory low)
     const val CHUNK_SIZE = 16
-    const val WORLD_CHUNKS_X = 6 // 96 tiles wide internally
-    const val WORLD_CHUNKS_Y = 5 // 80 tiles tall internally
+    const val WORLD_CHUNKS_X = 12 // 192 tiles wide internally
+    const val WORLD_CHUNKS_Y = 9 // 144 tiles tall internally
     const val WORLD_WIDTH = CHUNK_SIZE * WORLD_CHUNKS_X
     const val WORLD_HEIGHT = CHUNK_SIZE * WORLD_CHUNKS_Y
-    const val ACTIVE_CHUNK_RADIUS = 3
+    const val ACTIVE_CHUNK_RADIUS = 2
     const val TILE_PIXEL_SIZE = 44f
 
     // Territory & Peace/War Rules (expansion occurs via founding & conquering settlements)
@@ -39,8 +39,8 @@ object GameConfig {
     const val MIN_WAR_DURATION_SEC = 10.0f
     const val STORAGE_DESTRUCTION_LOSS_RATIO = 0.25f
     const val GUARD_DEFENSE_RADIUS = 6.5f
-    const val ROC_EXPLORE_MARGIN_TILES = 6f
-    const val ROC_EXPLORE_GRID_STEP = 12
+    const val ROC_EXPLORE_MARGIN_TILES = 8f
+    const val ROC_EXPLORE_GRID_STEP = 18
     const val MAX_POPULATION_BASE = 14
     const val HOUSE_POPULATION_BONUS = 6
 
@@ -411,12 +411,42 @@ object GameConfig {
         val gatherBonus: Float,
         val minArmyBeforeWar: Int,
         val attackIntervalSec: Float,
-        val maxWorkers: Int
+        val maxWorkers: Int,
+        val peaceGracePeriodSec: Float,
+        val waveGrowthPerWave: Int,
+        val maxWaveSize: Int
     )
 
     val AI_DIFFICULTY: Map<GameDifficulty, AIDifficultyParams> = mapOf(
-        GameDifficulty.EASY to AIDifficultyParams(4.5f, 0.8f, 9, 175f, 5),
-        GameDifficulty.NORMAL to AIDifficultyParams(3.0f, 1.0f, 6, 125f, 7),
-        GameDifficulty.HARD to AIDifficultyParams(2.0f, 1.25f, 5, 90f, 9)
+        GameDifficulty.EASY to AIDifficultyParams(
+            decisionIntervalSec = 4.5f,
+            gatherBonus = 0.8f,
+            minArmyBeforeWar = 8,
+            attackIntervalSec = 165f,
+            maxWorkers = 5,
+            peaceGracePeriodSec = 180f,
+            waveGrowthPerWave = 1,
+            maxWaveSize = 10
+        ),
+        GameDifficulty.NORMAL to AIDifficultyParams(
+            decisionIntervalSec = 3.0f,
+            gatherBonus = 1.0f,
+            minArmyBeforeWar = 6,
+            attackIntervalSec = 120f,
+            maxWorkers = 7,
+            peaceGracePeriodSec = 120f,
+            waveGrowthPerWave = 2,
+            maxWaveSize = 14
+        ),
+        GameDifficulty.HARD to AIDifficultyParams(
+            decisionIntervalSec = 2.0f,
+            gatherBonus = 1.25f,
+            minArmyBeforeWar = 5,
+            attackIntervalSec = 85f,
+            maxWorkers = 9,
+            peaceGracePeriodSec = 75f,
+            waveGrowthPerWave = 3,
+            maxWaveSize = 20
+        )
     )
 }

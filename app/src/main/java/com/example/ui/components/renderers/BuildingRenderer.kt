@@ -34,9 +34,9 @@ import com.example.ui.theme.StoneMasonryDark
 import kotlin.math.sin
 
 /**
- * Empire Earth 2001–inspired procedural architectural building renderer.
- * Every building type evolves visibly in silhouette, materials, turrets, and banners
- * as its level increases (1 -> 2 -> 3+).
+ * Original classic RTS oblique 2.5D building renderer with grounded shadows
+ * and sunlit/shaded planes. Building silhouettes remain strictly identical
+ * to level 1 across upgrades (level is indicated via the compact badge only).
  */
 fun DrawScope.drawClassicBuilding(
     b: Building,
@@ -72,28 +72,38 @@ fun DrawScope.drawClassicBuilding(
         )
     }
 
-    // Angled sunlit ground shadow (consistent top-left sun)
+    // Oblique sunlit ground shadow & subtle 3D base side-depth (consistent top-left sun)
     if (b.type != BuildingType.FARM) {
         drawRoundRect(
-            color = Color(0x46000000),
-            topLeft = Offset(topLeft.x + w * 0.08f, topLeft.y + h * 0.12f),
-            size = Size(w * 0.96f, h * 0.92f),
-            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
+            color = Color(0x52000000),
+            topLeft = Offset(topLeft.x + w * 0.11f, topLeft.y + h * 0.15f),
+            size = Size(w * 0.96f, h * 0.90f),
+            cornerRadius = CornerRadius(w * 0.09f, w * 0.09f)
         )
+        val sideFace = Path().apply {
+            moveTo(topLeft.x + w * 0.88f, topLeft.y + h * 0.26f)
+            lineTo(topLeft.x + w * 0.96f, topLeft.y + h * 0.34f)
+            lineTo(topLeft.x + w * 0.96f, topLeft.y + h * 0.90f)
+            lineTo(topLeft.x + w * 0.88f, topLeft.y + h * 0.84f)
+            close()
+        }
+        drawPath(sideFace, color = Color(0x38201912).copy(alpha = alpha))
     }
 
+    // Always render level-1 geometry so upgraded buildings preserve their original silhouette
+    val visualLevel = 1
     when (b.type) {
-        BuildingType.TOWN_CENTER -> drawTownCenter(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
-        BuildingType.SETTLEMENT_CENTER -> drawSettlementCenter(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
-        BuildingType.HOUSE -> drawHouse(topLeft, w, h, b.level, teamColor, teamBright, outline, alpha)
-        BuildingType.STORAGE -> drawStorage(topLeft, w, h, b.level, teamColor, teamBright, outline, alpha)
-        BuildingType.MARKET -> drawMarket(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
-        BuildingType.FARM -> drawFarm(topLeft, w, h, b.level, b.farmState?.stage ?: CropStage.EMPTY, outline, time, alpha)
-        BuildingType.BARRACKS -> drawBarracks(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
-        BuildingType.TOWER -> drawWatchTower(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
-        BuildingType.WALL -> drawWall(topLeft, w, h, b.level, teamColor, teamBright, outline, alpha)
-        BuildingType.GATE -> drawGate(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
-        BuildingType.ROC_NEST -> drawRocNest(topLeft, w, h, b.level, teamColor, teamBright, outline, time, alpha)
+        BuildingType.TOWN_CENTER -> drawTownCenter(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
+        BuildingType.SETTLEMENT_CENTER -> drawSettlementCenter(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
+        BuildingType.HOUSE -> drawHouse(topLeft, w, h, visualLevel, teamColor, teamBright, outline, alpha)
+        BuildingType.STORAGE -> drawStorage(topLeft, w, h, visualLevel, teamColor, teamBright, outline, alpha)
+        BuildingType.MARKET -> drawMarket(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
+        BuildingType.FARM -> drawFarm(topLeft, w, h, visualLevel, b.farmState?.stage ?: CropStage.EMPTY, outline, time, alpha)
+        BuildingType.BARRACKS -> drawBarracks(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
+        BuildingType.TOWER -> drawWatchTower(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
+        BuildingType.WALL -> drawWall(topLeft, w, h, visualLevel, teamColor, teamBright, outline, alpha)
+        BuildingType.GATE -> drawGate(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
+        BuildingType.ROC_NEST -> drawRocNest(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
     }
 
     // Construction scaffolding overlay

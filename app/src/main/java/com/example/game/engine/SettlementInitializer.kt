@@ -61,7 +61,7 @@ object SettlementInitializer {
                 nameAr = "المملكة القرمزية",
                 colorHex = 0xFFD1453B,
                 glowColorHex = 0xFFFF7A70,
-                capitalCenterX = (worldW - 19f),
+                capitalCenterX = worldW * 0.875f,
                 capitalCenterY = worldH * 0.5f,
                 resources = ResourceAmounts(food = 260, wood = 260, stone = 220, iron = 120, gold = 160, copper = 50, coal = 40),
                 isMainEnemy = true,
@@ -72,8 +72,8 @@ object SettlementInitializer {
                 nameAr = "مملكة النحاس",
                 colorHex = 0xFFD97724,
                 glowColorHex = 0xFFFFB74D,
-                capitalCenterX = 46f,
-                capitalCenterY = 13f,
+                capitalCenterX = worldW * 0.49f,
+                capitalCenterY = worldH * 0.16f,
                 resources = ResourceAmounts(food = 240, wood = 250, stone = 200, iron = 110, gold = 140, copper = 65, coal = 45),
                 isMainEnemy = false,
                 nextAttackAt = 65f
@@ -83,24 +83,27 @@ object SettlementInitializer {
                 nameAr = "مملكة الأرجوان",
                 colorHex = 0xFF8E44AD,
                 glowColorHex = 0xFFD7A1F2,
-                capitalCenterX = 46f,
-                capitalCenterY = 67f,
+                capitalCenterX = worldW * 0.49f,
+                capitalCenterY = worldH * 0.84f,
                 resources = ResourceAmounts(food = 240, wood = 250, stone = 200, iron = 110, gold = 140, copper = 50, coal = 60),
                 isMainEnemy = false,
                 nextAttackAt = 75f
             )
         )
 
+        val amberY = (worldH * 0.16f).toInt().coerceIn(11, worldH - 12)
+        val violetY = (worldH * 0.84f).toInt().coerceIn(11, worldH - 12)
+        val crimsonX = (worldW * 0.76f).toInt().coerceIn(12, worldW - 12)
         val seeds = listOf(
-            // Kingdom Amber (North) — 2 fortified settlements
-            SettlementSeed("kingdom_amber", "قلعة الشمال النحاسية", 36, 13, ResourceZoneType.GOLD_RICH, "SOUTH"),
-            SettlementSeed("kingdom_amber", "حصن الجبل الشمالي", 56, 13, ResourceZoneType.STONE_RICH, "SOUTH"),
+            // Kingdom Amber (North) — 2 fortified settlements balanced on both sides of the northern ford
+            SettlementSeed("kingdom_amber", "قلعة الشمال النحاسية", (worldW * 0.35f).toInt(), amberY, ResourceZoneType.GOLD_RICH, "SOUTH"),
+            SettlementSeed("kingdom_amber", "حصن الجبل الشمالي", (worldW * 0.63f).toInt(), amberY, ResourceZoneType.STONE_RICH, "SOUTH"),
             // Kingdom Crimson (East) — 2 fortified outposts flanking its capital
-            SettlementSeed(MAIN_ENEMY_KINGDOM_ID, "ثغر القرمزية الشمالي", 76, 14, ResourceZoneType.FOREST_RICH, "WEST"),
-            SettlementSeed(MAIN_ENEMY_KINGDOM_ID, "ثغر القرمزية الجنوبي", 76, 66, ResourceZoneType.GOLD_RICH, "WEST"),
-            // Kingdom Violet (South) — 2 fortified settlements
-            SettlementSeed("kingdom_violet", "مستوطنة الجنوب الأرجوانية", 56, 67, ResourceZoneType.FERTILE_FARM, "NORTH"),
-            SettlementSeed("kingdom_violet", "معقل الوادي الجنوبي", 36, 67, ResourceZoneType.STONE_RICH, "NORTH")
+            SettlementSeed(MAIN_ENEMY_KINGDOM_ID, "ثغر القرمزية الشمالي", crimsonX, (worldH * 0.27f).toInt(), ResourceZoneType.FOREST_RICH, "WEST"),
+            SettlementSeed(MAIN_ENEMY_KINGDOM_ID, "ثغر القرمزية الجنوبي", crimsonX, (worldH * 0.73f).toInt(), ResourceZoneType.GOLD_RICH, "WEST"),
+            // Kingdom Violet (South) — 2 fortified settlements balanced on both sides of the southern ford
+            SettlementSeed("kingdom_violet", "مستوطنة الجنوب الأرجوانية", (worldW * 0.63f).toInt(), violetY, ResourceZoneType.FERTILE_FARM, "NORTH"),
+            SettlementSeed("kingdom_violet", "معقل الوادي الجنوبي", (worldW * 0.35f).toInt(), violetY, ResourceZoneType.STONE_RICH, "NORTH")
         )
 
         val settlements = mutableListOf<Settlement>()

@@ -20,6 +20,7 @@ import com.example.game.model.GraphicsSettings
 import com.example.game.model.ResearchType
 import com.example.game.model.UnitActivity
 import com.example.game.model.UnitType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +30,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.math.hypot
 
 enum class AppScreen {
@@ -49,8 +53,8 @@ enum class ActivePanel {
 }
 
 data class CameraState(
-    val centerX: Float = 18f,
-    val centerY: Float = 40f,
+    val centerX: Float = GameConfig.WORLD_WIDTH * 0.125f,
+    val centerY: Float = GameConfig.WORLD_HEIGHT * 0.5f,
     val zoom: Float = 1.0f
 )
 
@@ -97,6 +101,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var loopJob: Job? = null
+    private val simMutex = Mutex()
     private var autosaveTimer = 0f
 
     fun setDifficulty(difficulty: GameDifficulty) {
@@ -154,8 +159,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveGame(slotId: String = "manual_1", titleAr: String = "حفظ يدوي") {
         val gs = _uiState.value.gameState ?: return
-        viewModelScope.launch {
-            val snapshot = worldManager.exportForSave(gs)
+        viewModelScope.launch(Dispatchers.Default) {
+            val snapshot = simMutex.withLock { worldManager.exportForSave(gs) }
             val res = saveManager.saveGame(slotId, titleAr, snapshot)
             showToast(if (res.isSuccess) "تم حفظ التقدم محلياً ($titleAr)" else "فشل الحفظ المحلي")
         }
@@ -171,13 +176,34 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(screen = AppScreen.MENU, activePanel = ActivePanel.NONE, isPaused = true) }
     }
 
+    /**
+     * Called when leaving or backgrounding the app: pauses simulation immediately
+     * and persists the current progress into the autosave slot off the UI thread.
+     */
+    fun pauseAndSaveOnBackground() {
+        val current = _uiState.value
+        if (current.screen != AppScreen.GAME) return
+        val gs = current.gameState ?: return
+        _uiState.update {
+            it.copy(
+                isPaused = true,
+                activePanel = if (it.activePanel == ActivePanel.NONE) ActivePanel.PAUSE else it.activePanel
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val snapshot = simMutex.withLock { worldManager.exportForSave(gs) }
+            saveManager.saveGame("autosave", "حفظ تلقائي", snapshot)
+        }
+    }
+
     private fun startSimulationLoop() {
         loopJob?.cancel()
         autosaveTimer = 0f
-        loopJob = viewModelScope.launch {
+        // Run simulation & pathfinding strictly off the UI thread on Dispatchers.Default
+        loopJob = viewModelScope.launch(Dispatchers.Default) {
             var lastNs = System.nanoTime()
             while (true) {
-                delay(50L) // 20 Hz simulation tick for crisp smoothness + great Android battery efficiency
+                delay(50L) // 20 Hz simulation tick for crisp smoothness + battery efficiency
                 val nowNs = System.nanoTime()
                 val rawDt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.01f, 0.08f)
                 lastNs = nowNs
@@ -187,12 +213,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val gs = current.gameState ?: continue
 
                 soundManager.enabled = gs.settings.soundEnabled
-                val stepped = worldManager.stepSimulation(
-                    gs,
-                    rawDt * current.simSpeed,
-                    current.camera.centerX,
-                    current.camera.centerY
-                )
+                val stepped = simMutex.withLock {
+                    worldManager.stepSimulation(
+                        gs,
+                        rawDt * current.simSpeed,
+                        current.camera.centerX,
+                        current.camera.centerY
+                    )
+                }
                 dispatchSimulationSounds(gs, stepped)
 
                 _uiState.update { it.copy(gameState = stepped) }
@@ -200,8 +228,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 autosaveTimer += rawDt
                 if (autosaveTimer >= 45f) {
                     autosaveTimer = 0f
-                    val snap = worldManager.exportForSave(stepped)
-                    launch { saveManager.saveGame("autosave", "حفظ تلقائي", snap) }
+                    val snap = simMutex.withLock { worldManager.exportForSave(stepped) }
+                    withContext(Dispatchers.IO) {
+                        saveManager.saveGame("autosave", "حفظ تلقائي", snap)
+                    }
                 }
             }
         }

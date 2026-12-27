@@ -60,89 +60,123 @@ fun DrawScope.drawClassicTerrainTile(
     highQ: Boolean
 ) {
     val hash = ((tx * 73856093) xor (ty * 19349663)) and 0xFF
+    val hash2 = ((tx * 19349663) xor (ty * 83492791)) and 0xFF
     val subtle = hash / 255f
     val base = when (tile) {
         TerrainType.GRASSLAND -> when {
-            subtle > 0.72f -> Color(0xFF6B9949)
-            subtle > 0.44f -> Color(0xFF628E43)
-            subtle > 0.18f -> Color(0xFF5C853F)
-            else -> Color(0xFF689347)
+            subtle > 0.72f -> Color(0xFF699648)
+            subtle > 0.44f -> Color(0xFF618B42)
+            subtle > 0.18f -> Color(0xFF5A833E)
+            else -> Color(0xFF659045)
         }
-        TerrainType.FOREST -> if (subtle > 0.5f) Color(0xFF3F6A32) else Color(0xFF375F2C)
-        TerrainType.AGRICULTURAL -> if (subtle > 0.5f) AgriSoil else Color(0xFF908441)
-        TerrainType.ROCKY -> if (subtle > 0.5f) RockyGround else Color(0xFF7B776C)
-        TerrainType.MOUNTAIN -> MountainBase
+        TerrainType.FOREST -> if (subtle > 0.5f) Color(0xFF3E6831) else Color(0xFF355C2B)
+        TerrainType.AGRICULTURAL -> if (subtle > 0.5f) AgriSoil else Color(0xFF8E8240)
+        TerrainType.ROCKY -> if (subtle > 0.5f) RockyGround else Color(0xFF79756A)
+        TerrainType.MOUNTAIN -> Color(0xFF5B564D)
         TerrainType.RIVER -> WaterDeep
-        TerrainType.LAKE -> WaterLight
+        TerrainType.LAKE -> Color(0xFF286C85)
     }
-    drawRect(color = base, topLeft = Offset(sx, sy), size = Size(tilePx + 0.9f, tilePx + 0.9f))
+    // Slight overdraw eliminates hairline seams between neighboring terrain tiles
+    drawRect(color = base, topLeft = Offset(sx - 0.8f, sy - 0.8f), size = Size(tilePx + 1.8f, tilePx + 1.8f))
+
+    // Soft overlapping organic pigment blotch across edges so ground looks painted, never grid-tiled
+    if (tile == TerrainType.GRASSLAND || tile == TerrainType.FOREST || tile == TerrainType.AGRICULTURAL) {
+        val blendTint = when (tile) {
+            TerrainType.GRASSLAND -> if (hash2 % 2 == 0) Color(0x227DB252) else Color(0x2047692E)
+            TerrainType.FOREST -> Color(0x2825461F)
+            else -> Color(0x22A99752)
+        }
+        val ox = (hash / 255f) * tilePx
+        val oy = (hash2 / 255f) * tilePx
+        drawCircle(blendTint, radius = tilePx * 0.72f, center = Offset(sx + ox, sy + oy))
+    }
 
     if (!highQ) return
     when (tile) {
         TerrainType.GRASSLAND -> {
-            if (hash % 11 == 0) {
-                // Soft sunlit grass tuft
-                drawLine(Color(0xFF81B458).copy(alpha = 0.55f), Offset(sx + tilePx * 0.25f, sy + tilePx * 0.72f), Offset(sx + tilePx * 0.20f, sy + tilePx * 0.50f), strokeWidth = 1.6f)
-                drawLine(Color(0xFF81B458).copy(alpha = 0.55f), Offset(sx + tilePx * 0.30f, sy + tilePx * 0.72f), Offset(sx + tilePx * 0.35f, sy + tilePx * 0.52f), strokeWidth = 1.6f)
-            } else if (hash % 37 == 0) {
+            if (hash % 7 == 0) {
+                // Soft sunlit grass tuft with ground shade
+                drawLine(Color(0x38283B1A), Offset(sx + tilePx * 0.28f, sy + tilePx * 0.75f), Offset(sx + tilePx * 0.36f, sy + tilePx * 0.70f), strokeWidth = 2.0f)
+                drawLine(Color(0xFF82B658).copy(alpha = 0.55f), Offset(sx + tilePx * 0.25f, sy + tilePx * 0.73f), Offset(sx + tilePx * 0.19f, sy + tilePx * 0.49f), strokeWidth = 1.6f)
+                drawLine(Color(0xFF82B658).copy(alpha = 0.55f), Offset(sx + tilePx * 0.30f, sy + tilePx * 0.73f), Offset(sx + tilePx * 0.36f, sy + tilePx * 0.51f), strokeWidth = 1.6f)
+            } else if (hash % 31 == 0) {
                 // Tiny wildflower speckle
-                drawCircle(Color(0xFFFFF59D).copy(alpha = 0.72f), radius = tilePx * 0.055f, center = Offset(sx + tilePx * 0.62f, sy + tilePx * 0.42f))
-            } else if (hash % 29 == 0) {
-                // Subtle pebble
-                drawCircle(Color(0xFF8D8A7E).copy(alpha = 0.5f), radius = tilePx * 0.07f, center = Offset(sx + tilePx * 0.48f, sy + tilePx * 0.68f))
+                drawCircle(Color(0xFFFFF59D).copy(alpha = 0.68f), radius = tilePx * 0.052f, center = Offset(sx + tilePx * 0.62f, sy + tilePx * 0.42f))
+            } else if (hash % 23 == 0) {
+                // Textured pebble with contact shadow
+                drawOval(Color(0x33000000), Offset(sx + tilePx * 0.44f, sy + tilePx * 0.67f), Size(tilePx * 0.14f, tilePx * 0.07f))
+                drawCircle(Color(0xFF939084).copy(alpha = 0.62f), radius = tilePx * 0.06f, center = Offset(sx + tilePx * 0.48f, sy + tilePx * 0.66f))
             }
         }
         TerrainType.RIVER, TerrainType.LAKE -> {
-            // Subtle shoreline sand foam feel via diagonal light ripples
+            // Layered depth bands + dual animated light ripples
+            val depthTone = if (tile == TerrainType.RIVER) Color(0xFF1A4E66) else Color(0xFF1F5A73)
+            drawCircle(depthTone.copy(alpha = 0.46f), radius = tilePx * 0.66f, center = Offset(sx + tilePx * 0.52f, sy + tilePx * 0.56f))
+            drawCircle(WaterLight.copy(alpha = 0.24f), radius = tilePx * 0.40f, center = Offset(sx + tilePx * 0.36f, sy + tilePx * 0.36f))
             val shimmer = sin(time * 2.1f + tx * 0.75f + ty * 0.85f)
-            if (shimmer > 0.28f) {
+            if (shimmer > 0.18f) {
+                val shift = shimmer * tilePx * 0.06f
                 drawLine(
-                    color = WaterShimmer.copy(alpha = 0.42f),
-                    start = Offset(sx + tilePx * 0.16f, sy + tilePx * 0.50f),
-                    end = Offset(sx + tilePx * 0.82f, sy + tilePx * 0.44f),
+                    color = WaterShimmer.copy(alpha = 0.44f),
+                    start = Offset(sx + tilePx * 0.14f + shift, sy + tilePx * 0.46f),
+                    end = Offset(sx + tilePx * 0.72f + shift, sy + tilePx * 0.40f),
                     strokeWidth = 2f
+                )
+            }
+            if (hash % 3 == 0 && shimmer < -0.15f) {
+                drawLine(
+                    color = WaterShimmer.copy(alpha = 0.28f),
+                    start = Offset(sx + tilePx * 0.28f, sy + tilePx * 0.70f),
+                    end = Offset(sx + tilePx * 0.80f, sy + tilePx * 0.66f),
+                    strokeWidth = 1.5f
                 )
             }
         }
         TerrainType.MOUNTAIN -> {
-            // Sunlit left slope + shadowed right slope + snow cap
+            // Grounded base shadow + sunlit/shaded stepped craggy slopes + snow ridge
+            drawOval(Color(0x48000000), Offset(sx + tilePx * 0.08f, sy + tilePx * 0.76f), Size(tilePx * 0.96f, tilePx * 0.28f))
             val leftSlope = Path().apply {
-                moveTo(sx + tilePx * 0.04f, sy + tilePx * 0.94f)
-                lineTo(sx + tilePx * 0.50f, sy + tilePx * 0.08f)
+                moveTo(sx + tilePx * 0.02f, sy + tilePx * 0.94f)
+                lineTo(sx + tilePx * 0.32f, sy + tilePx * 0.42f)
+                lineTo(sx + tilePx * 0.50f, sy + tilePx * 0.05f)
                 lineTo(sx + tilePx * 0.50f, sy + tilePx * 0.94f)
                 close()
             }
             val rightSlope = Path().apply {
-                moveTo(sx + tilePx * 0.50f, sy + tilePx * 0.08f)
-                lineTo(sx + tilePx * 0.96f, sy + tilePx * 0.94f)
+                moveTo(sx + tilePx * 0.50f, sy + tilePx * 0.05f)
+                lineTo(sx + tilePx * 0.72f, sy + tilePx * 0.45f)
+                lineTo(sx + tilePx * 0.98f, sy + tilePx * 0.94f)
                 lineTo(sx + tilePx * 0.50f, sy + tilePx * 0.94f)
                 close()
             }
-            drawPath(leftSlope, color = Color(0xFF7D786F))
-            drawPath(rightSlope, color = Color(0xFF47433D))
+            drawPath(leftSlope, color = Color(0xFF837D73))
+            drawPath(rightSlope, color = Color(0xFF44403A))
+            drawLine(Color(0xFF33302B), Offset(sx + tilePx * 0.50f, sy + tilePx * 0.05f), Offset(sx + tilePx * 0.50f, sy + tilePx * 0.94f), strokeWidth = 1.3f)
             val snow = Path().apply {
-                moveTo(sx + tilePx * 0.34f, sy + tilePx * 0.40f)
-                lineTo(sx + tilePx * 0.50f, sy + tilePx * 0.08f)
-                lineTo(sx + tilePx * 0.66f, sy + tilePx * 0.40f)
-                lineTo(sx + tilePx * 0.52f, sy + tilePx * 0.34f)
+                moveTo(sx + tilePx * 0.33f, sy + tilePx * 0.39f)
+                lineTo(sx + tilePx * 0.50f, sy + tilePx * 0.05f)
+                lineTo(sx + tilePx * 0.67f, sy + tilePx * 0.39f)
+                lineTo(sx + tilePx * 0.55f, sy + tilePx * 0.31f)
+                lineTo(sx + tilePx * 0.44f, sy + tilePx * 0.36f)
                 close()
             }
             drawPath(snow, color = MountainSnow)
         }
         TerrainType.FOREST -> {
-            // Dense dark mossy forest floor patches
-            drawCircle(ForestCanopyDark.copy(alpha = 0.55f), radius = tilePx * 0.28f, center = Offset(sx + tilePx * 0.30f, sy + tilePx * 0.38f))
-            drawCircle(ForestCanopyLight.copy(alpha = 0.38f), radius = tilePx * 0.24f, center = Offset(sx + tilePx * 0.70f, sy + tilePx * 0.64f))
+            // Soft mossy dappled canopy shadows across the forest floor
+            drawCircle(ForestCanopyDark.copy(alpha = 0.52f), radius = tilePx * 0.38f, center = Offset(sx + tilePx * 0.32f, sy + tilePx * 0.42f))
+            drawCircle(ForestCanopyLight.copy(alpha = 0.30f), radius = tilePx * 0.28f, center = Offset(sx + tilePx * 0.68f, sy + tilePx * 0.62f))
         }
         TerrainType.AGRICULTURAL -> {
             if (hash % 3 == 0) {
-                drawLine(Color(0x384D3C18), Offset(sx + 4f, sy + tilePx * 0.30f), Offset(sx + tilePx - 4f, sy + tilePx * 0.30f), strokeWidth = 1.6f)
-                drawLine(Color(0x384D3C18), Offset(sx + 4f, sy + tilePx * 0.68f), Offset(sx + tilePx - 4f, sy + tilePx * 0.68f), strokeWidth = 1.6f)
+                drawLine(Color(0x304D3C18), Offset(sx + 2f, sy + tilePx * 0.30f), Offset(sx + tilePx - 2f, sy + tilePx * 0.30f), strokeWidth = 1.6f)
+                drawLine(Color(0x304D3C18), Offset(sx + 2f, sy + tilePx * 0.68f), Offset(sx + tilePx - 2f, sy + tilePx * 0.68f), strokeWidth = 1.6f)
             }
         }
         TerrainType.ROCKY -> {
-            drawOval(Color(0xFF5D5950), Offset(sx + tilePx * 0.16f, sy + tilePx * 0.54f), Size(tilePx * 0.30f, tilePx * 0.22f))
-            drawOval(Color(0xFFA6A195), Offset(sx + tilePx * 0.56f, sy + tilePx * 0.26f), Size(tilePx * 0.24f, tilePx * 0.18f))
+            drawOval(Color(0x36000000), Offset(sx + tilePx * 0.19f, sy + tilePx * 0.60f), Size(tilePx * 0.32f, tilePx * 0.18f))
+            drawOval(Color(0xFF5D5950), Offset(sx + tilePx * 0.16f, sy + tilePx * 0.54f), Size(tilePx * 0.30f, tilePx * 0.20f))
+            drawOval(Color(0xFFA6A195), Offset(sx + tilePx * 0.56f, sy + tilePx * 0.26f), Size(tilePx * 0.24f, tilePx * 0.16f))
         }
     }
 }

@@ -137,22 +137,13 @@ fun WorldCanvas(
         val time = gameState.elapsedTime
         val highQ = gameState.settings.highQualityTerrain
 
-        // 1. Camera-culled classic terrain tiles
+        // 1. Camera-culled organic terrain tiles (no visible tile grid lines)
         for (ty in minTy..maxTy) {
             for (tx in minTx..maxTx) {
                 if (chunkManager.getFog(tx, ty) == FogState.UNEXPLORED) continue
                 val sx = originX + tx * tilePx
                 val sy = originY + ty * tilePx
                 drawClassicTerrainTile(chunkManager.getTerrain(tx, ty), tx, ty, sx, sy, tilePx, time, highQ)
-
-                if (gameState.settings.showGridLines) {
-                    drawRect(
-                        color = Color(0x18FFFFFF),
-                        topLeft = Offset(sx, sy),
-                        size = Size(tilePx, tilePx),
-                        style = Stroke(width = 0.6f)
-                    )
-                }
             }
         }
 
@@ -220,8 +211,11 @@ fun WorldCanvas(
             drawClassicResourceNode(node, pos, tilePx, node.id == selectedResourceNodeId, time, textMeasurer)
         }
 
-        // 4. Empire Earth–style Buildings with level-by-level architectural evolution & kingdom colors
+        // 4. Oblique 2.5D Buildings (strictly viewport-culled; level-1 silhouette preserved on upgrade)
         for (b in gameState.buildings) {
+            if (b.tileX + b.sizeTiles < minTx - 2 || b.tileX > maxTx + 2 ||
+                b.tileY + b.sizeTiles < minTy - 2 || b.tileY > maxTy + 2
+            ) continue
             val isVisibleOrPlayer = b.faction == Faction.PLAYER ||
                 chunkManager.getFog(b.centerX.toInt(), b.centerY.toInt()) != FogState.UNEXPLORED
             if (!isVisibleOrPlayer) continue
@@ -290,10 +284,11 @@ fun WorldCanvas(
             drawClassicUnit(u, toScreen(u.x, u.y), tilePx, u.id in selectedUnitIds, time, profile?.let { Color(it.colorHex) }, profile?.let { Color(it.glowColorHex) })
         }
 
-        // 6. Projectiles
+        // 6. Projectiles (viewport-culled)
         for (p in gameState.projectiles) {
             val px = p.fromX + (p.toX - p.fromX) * p.progress
             val py = p.fromY + (p.toY - p.fromY) * p.progress
+            if (px < minTx - 2 || px > maxTx + 2 || py < minTy - 2 || py > maxTy + 2) continue
             val arcLift = sin(p.progress * Math.PI.toFloat()) * tilePx * (if (p.isTowerShot) 0.55f else 0.35f)
             val s = toScreen(px, py)
             val projProfile = if (p.faction == Faction.ENEMY) gameState.enemyProfile(p.ownerKingdomId) else null
@@ -301,8 +296,9 @@ fun WorldCanvas(
             drawCircle(color = color, radius = (if (p.isTowerShot) 4.5f else 3f) * camera.zoom, center = Offset(s.x, s.y - arcLift))
         }
 
-        // 6.5. Active battle markers (visible combat hotspots)
+        // 6.5. Active battle markers (viewport-culled)
         for (bp in gameState.activeBattlePoints) {
+            if (bp.x < minTx - 3 || bp.x > maxTx + 3 || bp.y < minTy - 3 || bp.y > maxTy + 3) continue
             val s = toScreen(bp.x, bp.y)
             val pulse = 0.5f + 0.5f * kotlin.math.abs(sin(time * 5.2f))
             val r = (10f + 7f * pulse) * camera.zoom
@@ -335,9 +331,10 @@ fun WorldCanvas(
             }
         }
 
-        // 8. Visual FX
+        // 8. Visual FX (viewport-culled)
         if (gameState.settings.showParticles) {
             for (fx in gameState.effects) {
+                if (fx.x < minTx - 2 || fx.x > maxTx + 2 || fx.y < minTy - 2 || fx.y > maxTy + 2) continue
                 val ratio = (fx.life / fx.maxLife).coerceIn(0f, 1f)
                 val s = toScreen(fx.x, fx.y)
                 when (fx.kind) {

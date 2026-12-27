@@ -40,7 +40,7 @@ class AIManager(
         if (!next.enemyKingdom.defeated) {
             next = updateMainEnemyKingdom(next, chunks, params)
         }
-        next = updateEnemyKingdomSettlementsAndWarfare(next, chunks)
+        next = updateEnemyKingdomSettlementsAndWarfare(next, chunks, params)
         return next
     }
 
@@ -118,10 +118,12 @@ class AIManager(
             }
         }
 
+        val storage = homeBuildings.count { it.type == BuildingType.STORAGE }
         if (farms < 1) tryBuildNearHome(BuildingType.FARM, 4, -3)
-        else if (popUsed >= next.enemyKingdom.populationCap - 2 && houses < 4) tryBuildNearHome(BuildingType.HOUSE, -5, -4)
+        else if (popUsed >= next.enemyKingdom.populationCap - 2 && houses < 5) tryBuildNearHome(BuildingType.HOUSE, -5, -4)
+        else if (storage < 1) tryBuildNearHome(BuildingType.STORAGE, 2, -5)
         else if (barracks == null) tryBuildNearHome(BuildingType.BARRACKS, -5, 2)
-        else if (tower < 1) tryBuildNearHome(BuildingType.TOWER, -8, -1)
+        else if (tower < 2) tryBuildNearHome(BuildingType.TOWER, if (tower == 0) -8 else 7, -1)
         else if (nest == null) tryBuildNearHome(BuildingType.ROC_NEST, 4, 4)
         else if (farms < 2) tryBuildNearHome(BuildingType.FARM, 5, 1)
 
@@ -179,32 +181,36 @@ class AIManager(
             }
         }
 
-        // 6. Enemy Roc scouting & strategic wave deployment (only when at WAR with player)
-        val mainAtWarWithPlayer = diplomacyManager.areHostile(
-            next, Faction.ENEMY, MAIN_ENEMY_KINGDOM_ID, Faction.PLAYER, PLAYER_KINGDOM_ID
-        )
+        // 6. Proactive scouting during peace grace period, then escalating weakest-point waves
+        val graceOver = next.elapsedTime >= params.peaceGracePeriodSec
         val enemyMilitary = next.units.filter { it.effectiveKingdomId == MAIN_ENEMY_KINGDOM_ID && it.type.isMilitary }
         val hasReadyNest = eBuildings.any { it.type == BuildingType.ROC_NEST && it.isComplete }
 
-        if (mainAtWarWithPlayer &&
-            next.elapsedTime >= next.aiState.nextAttackAt &&
+        // Proactively declare war on player once peace grace period expires and army is ready
+        if (graceOver &&
             enemyMilitary.size >= params.minArmyBeforeWar &&
+            diplomacyManager.getStance(next, MAIN_ENEMY_KINGDOM_ID, PLAYER_KINGDOM_ID) == DiplomaticStance.NEUTRAL
+        ) {
+            next = diplomacyManager.declareWar(next, MAIN_ENEMY_KINGDOM_ID, PLAYER_KINGDOM_ID)
+        }
+
+        val mainAtWarWithPlayer = diplomacyManager.areHostile(
+            next, Faction.ENEMY, MAIN_ENEMY_KINGDOM_ID, Faction.PLAYER, PLAYER_KINGDOM_ID
+        )
+        val requiredWaveSize = (params.minArmyBeforeWar + (next.aiState.waveCounter / 2) * params.waveGrowthPerWave)
+            .coerceAtMost(params.maxWaveSize)
+
+        if (graceOver &&
+            mainAtWarWithPlayer &&
+            next.elapsedTime >= next.aiState.nextAttackAt &&
+            enemyMilitary.size >= requiredWaveSize &&
             hasReadyNest &&
             !next.aiState.isAttacking
         ) {
             next = deploymentManager.loadMilitaryUnitsIntoRoc(next, Faction.ENEMY)
-            val pHome = next.playerKingdom.territory
-            val playerProtected = next.playerKingdom.peaceWarState == PeaceWarState.PEACE && !next.playerKingdom.defeated
-            val targetSettlement = if (playerProtected) next.playerKingdom.settlements.firstOrNull() else null
-            val dropX = when {
-                targetSettlement != null -> targetSettlement.baseTerritory.centerX.coerceIn(4f, next.worldWidth - 4f)
-                playerProtected -> (pHome.centerX + pHome.radius + 1.5f).coerceIn(4f, next.worldWidth - 4f)
-                else -> (pHome.centerX + 8.5f).coerceIn(4f, next.worldWidth - 4f)
-            }
-            val dropY = when {
-                targetSettlement != null -> targetSettlement.baseTerritory.centerY.coerceIn(4f, next.worldHeight - 4f)
-                else -> (pHome.centerY - 2f).coerceIn(4f, next.worldHeight - 4f)
-            }
+            val weakest = selectWeakestPlayerPoint(next)
+            val dropX = weakest.first.coerceIn(4f, next.worldWidth - 4f)
+            val dropY = weakest.second.coerceIn(4f, next.worldHeight - 4f)
             next = deploymentManager.startWaveDeployment(next, Faction.ENEMY, dropX, dropY)
             next = next.copy(
                 aiState = next.aiState.copy(
@@ -222,13 +228,40 @@ class AIManager(
         } else if (!next.enemyRoc.autoExplore &&
             next.enemyRoc.activeDeployment == null &&
             !next.enemyRoc.isRecalling &&
-            next.elapsedTime > 15f &&
-            next.enemyKingdom.peaceWarState == PeaceWarState.PEACE
+            next.elapsedTime > 12f
         ) {
+            // Always scout proactively before launching attacks
             next = RocManager.setAutoExplore(next, Faction.ENEMY, true, chunks)
         }
 
         return next
+    }
+
+    private fun selectWeakestPlayerPoint(state: GameState): Pair<Float, Float> {
+        val pStls = state.playerKingdom.settlements
+        val weakestStl = pStls.minByOrNull { stl ->
+            val sx = stl.baseTerritory.centerX
+            val sy = stl.baseTerritory.centerY
+            val defenders = state.units.count {
+                it.faction == Faction.PLAYER && it.type.isMilitary && it.hp > 0f &&
+                    hypot(it.x - sx, it.y - sy) <= stl.baseTerritory.radius + 4f
+            }
+            val towers = state.buildings.count {
+                it.faction == Faction.PLAYER && it.type == BuildingType.TOWER && it.hp > 0f &&
+                    stl.containsPoint(it.centerX, it.centerY)
+            }
+            defenders * 2 + towers * 3
+        }
+        if (weakestStl != null) {
+            return weakestStl.baseTerritory.centerX to weakestStl.baseTerritory.centerY
+        }
+        val pHome = state.playerKingdom.territory
+        val playerProtected = state.playerKingdom.peaceWarState == PeaceWarState.PEACE && !state.playerKingdom.defeated
+        return if (playerProtected) {
+            (pHome.centerX + pHome.radius + 1.5f) to (pHome.centerY - 2f)
+        } else {
+            (pHome.centerX + 8.5f) to (pHome.centerY - 2f)
+        }
     }
 
     /**
@@ -240,17 +273,34 @@ class AIManager(
      */
     private fun updateEnemyKingdomSettlementsAndWarfare(
         state: GameState,
-        chunks: ChunkManager
+        chunks: ChunkManager,
+        params: GameConfig.AIDifficultyParams
     ): GameState {
         var next = state
         val profiles = next.enemyKingdomProfiles.filter { !it.defeated }
         if (profiles.isEmpty()) return next
+        val graceOver = next.elapsedTime >= params.peaceGracePeriodSec
+
+        // Proactive war declaration without waiting for the player (after peace grace period)
+        if (graceOver) {
+            for (profile in profiles) {
+                val stance = diplomacyManager.getStance(next, PLAYER_KINGDOM_ID, profile.id)
+                if (stance == DiplomaticStance.NEUTRAL) {
+                    val milCount = next.units.count {
+                        it.effectiveKingdomId == profile.id && it.type.isMilitary && it.hp > 0f
+                    }
+                    if (milCount >= params.minArmyBeforeWar && next.elapsedTime >= profile.nextAttackAt) {
+                        next = diplomacyManager.declareWar(next, profile.id, PLAYER_KINGDOM_ID)
+                    }
+                }
+            }
+        }
 
         // Opportunistic coalition: if player holds >= 2 conquered enemy settlements, neutral rivals may respond
         val playerConqueredEnemyStls = next.playerKingdom.settlements.count {
             it.originalKingdomId != null && it.originalKingdomId != PLAYER_KINGDOM_ID
         }
-        if (playerConqueredEnemyStls >= 2) {
+        if (graceOver && playerConqueredEnemyStls >= 2) {
             val neutralIds = profiles.map { it.id }.filter {
                 diplomacyManager.getStance(next, PLAYER_KINGDOM_ID, it) == DiplomaticStance.NEUTRAL
             }
@@ -413,7 +463,7 @@ class AIManager(
             }
 
             // 4. Strategic 7-phase warfare state machine driven by actual game conditions
-            next = advanceWarPhase(next, kId)
+            next = advanceWarPhase(next, kId, params)
         }
         return next
     }
@@ -422,7 +472,12 @@ class AIManager(
      * Evaluates military power, economy, reserves, and threats to transition a kingdom through:
      * PEACE -> MILITARY_PREPARATION -> MOBILIZATION -> ADVANCE -> ATTACK -> RETREAT -> RECOVERY.
      */
-    fun advanceWarPhase(state: GameState, kingdomId: String): GameState {
+    fun advanceWarPhase(
+        state: GameState,
+        kingdomId: String,
+        params: GameConfig.AIDifficultyParams = GameConfig.AI_DIFFICULTY[state.aiState.difficulty]
+            ?: GameConfig.AI_DIFFICULTY.values.first()
+    ): GameState {
         val profile = state.enemyKingdomProfiles.find { it.id == kingdomId } ?: return state
         if (profile.defeated) return state
 
@@ -458,7 +513,8 @@ class AIManager(
 
         return when (profile.warPhase) {
             WarPhase.PEACE -> {
-                val shouldPrepare = target != null && (
+                val graceAllowsPlayerTarget = target?.targetKingdomId != PLAYER_KINGDOM_ID || now >= params.peaceGracePeriodSec
+                val shouldPrepare = target != null && graceAllowsPlayerTarget && (
                     profile.isCounterAttacking ||
                         hasLostOwnSettlement ||
                         (hasBarracks && ownedUnits.size >= 2 && res.food >= 100 && res.wood >= 100)
@@ -746,7 +802,9 @@ class AIManager(
             val resourceValue = (stl.storedResources.gold + stl.storedResources.wood + stl.storedResources.stone) / 50f
             val reclaimBonus = if (stl.originalKingdomId == attackerKingdomId) 80f else 0f
             val counterBonus = if (isCounterAttack && stl.effectiveKingdomId == PLAYER_KINGDOM_ID) 45f else 0f
-            val score = reclaimBonus + counterBonus + resourceValue + 40f - (defPower * 2.5f) - (dist * 0.45f)
+            // Strongly prefer the weakest defended point (fewer soldiers & towers)
+            val weaknessBonus = (18f - defPower * 1.8f).coerceAtLeast(0f)
+            val score = reclaimBonus + counterBonus + weaknessBonus + resourceValue + 40f - (defPower * 2.5f) - (dist * 0.40f)
 
             candidates.add(
                 StrategicTarget(

@@ -135,12 +135,11 @@ fun WarOverviewPanel(
     }
 
     Surface(
-        color = CarvedStoneDark.copy(alpha = 0.97f),
+        color = Color(0xC6101412),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(2.dp, BronzeBevel),
+        border = BorderStroke(1.2.dp, BronzeBevel.copy(alpha = 0.7f)),
         modifier = Modifier
-            .widthIn(max = 560.dp)
-            .fillMaxWidth(0.95f)
+            .widthIn(max = 290.dp)
             .padding(6.dp)
             .testTag("war_overview_panel")
     ) {

@@ -80,12 +80,12 @@ fun RocCommandPanel(
     val loadedArchers = loadedUnits.count { it.type == UnitType.ARCHER }
 
     Surface(
-        color = ObsidianPanel,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.5.dp, BronzeEdge),
+        color = androidx.compose.ui.graphics.Color(0xC6101412),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.2.dp, BronzeEdge.copy(alpha = 0.7f)),
         modifier = Modifier
-            .widthIn(max = 460.dp)
-            .padding(8.dp)
+            .widthIn(max = 290.dp)
+            .padding(6.dp)
             .testTag("roc_command_panel")
     ) {
         Column(

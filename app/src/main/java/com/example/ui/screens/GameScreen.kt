@@ -2,8 +2,11 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,28 +16,40 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import com.example.game.config.GameConfig
 import com.example.game.data.SaveSlotEntity
 import com.example.game.engine.WorldManager
 import com.example.game.model.AttackPriority
@@ -48,7 +63,6 @@ import com.example.ui.components.BottomCommandBar
 import com.example.ui.components.BuildMenuPanel
 import com.example.ui.components.BuildingSelectionCard
 import com.example.ui.components.CommandModeBanner
-import com.example.ui.components.IdleWorkersButton
 import com.example.ui.components.MinimapPanel
 import com.example.ui.components.PauseMenuPanel
 import com.example.ui.components.ResearchMenuPanel
@@ -58,20 +72,18 @@ import com.example.ui.components.SaveLoadPanel
 import com.example.ui.components.SettingsPanel
 import com.example.ui.components.SettlementsOverviewPanel
 import com.example.ui.components.TopResourceHud
+import com.example.ui.components.WarOverviewPanel
 import com.example.ui.components.WorldCanvas
 import com.example.ui.components.renderers.UnitPortrait
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.BronzeBevel
-import com.example.ui.theme.BronzeEdge
-import com.example.ui.theme.CarvedStoneDark
-import com.example.ui.theme.CarvedStoneMid
 import com.example.ui.theme.CrimsonEnemy
 import com.example.ui.theme.EmeraldPeace
 import com.example.ui.theme.FogUnexplored
-import com.example.ui.theme.ObsidianPanel
 import com.example.ui.theme.ObsidianSolid
 import com.example.ui.theme.ParchmentText
 import com.example.ui.theme.RoyalGold
+import kotlinx.coroutines.delay
 
 @Composable
 fun GameScreen(
@@ -91,11 +103,25 @@ fun GameScreen(
         gameState.resourceNodes.find { it.id == id }
     }
 
+    // Bottom command bar: hidden by default, auto-hides 6s after opening or last interaction
+    var isBottomBarOpen by remember { mutableStateOf(false) }
+    var bottomBarTick by remember { mutableIntStateOf(0) }
+    var showMinimap by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isBottomBarOpen, bottomBarTick) {
+        if (isBottomBarOpen) {
+            delay(6000L)
+            isBottomBarOpen = false
+        }
+    }
+
     BackHandler {
         when {
             uiState.pendingWarWarning != null -> viewModel.cancelPendingDeployment()
             uiState.commandMode != CommandMode.NORMAL -> viewModel.cancelCommandMode()
             uiState.activePanel != ActivePanel.NONE -> viewModel.setPanel(ActivePanel.NONE)
+            showMinimap -> showMinimap = false
+            isBottomBarOpen -> isBottomBarOpen = false
             else -> viewModel.togglePause()
         }
     }
@@ -105,7 +131,7 @@ fun GameScreen(
             .fillMaxSize()
             .background(FogUnexplored)
     ) {
-        // Fullscreen interactive RTS World Canvas (fills 100% edge-to-edge behind cutouts & transient bars)
+        // Fullscreen interactive RTS World Canvas (100% edge-to-edge)
         WorldCanvas(
             gameState = gameState,
             chunkManager = worldManager.chunkManager,
@@ -122,21 +148,25 @@ fun GameScreen(
             onLongPressWorld = { wx, wy -> viewModel.handleWorldLongPress(wx, wy) }
         )
 
-        // Display-cutout-safe adaptive HUD overlay (no reflow when system bars appear transiently on edge swipe)
+        // Minimal, translucent, cutout-safe floating HUD overlay
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
             val isPortrait = maxHeight >= maxWidth
-            val isCompactHeight = maxHeight < 420.dp
-            val minimapReservedEnd = if (isPortrait) 0.dp else 140.dp
-            val cardBottomPadding = if (isPortrait) 64.dp else 56.dp
-            val cardMaxHeight = (maxHeight - if (isCompactHeight) 122.dp else 142.dp).coerceAtLeast(130.dp)
-            val modalMaxHeight = (maxHeight - 16.dp).coerceAtLeast(200.dp)
+            val sidePanelMaxWidth = if (isPortrait) {
+                (maxWidth * 0.65f).coerceAtMost(280.dp)
+            } else {
+                (maxWidth * 0.33f).coerceIn(220.dp, 290.dp)
+            }
+            val modalMaxHeight = (maxHeight - 56.dp).coerceAtLeast(180.dp)
+            val cardBottomPadding = if (isBottomBarOpen) 60.dp else 56.dp
+            val cardMaxHeight = (maxHeight - 116.dp).coerceAtLeast(130.dp)
 
-            // TOP: Compact single-row Resource bar + Idle Workers button in landscape
+            // TOP: Translucent icon+number pills ONLY (resources, pop, idle workers, status icon, speed, sound, pause)
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -144,220 +174,131 @@ fun GameScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (isPortrait) {
-                    TopResourceHud(
-                        gameState = gameState,
-                        popUsed = popUsed,
-                        storageCap = storageCap,
-                        outsideMilitaryCount = outsideCount,
-                        peaceCooldownSec = peaceCooldownSec,
-                        simSpeed = uiState.simSpeed,
-                        isPaused = uiState.isPaused,
-                        onDeclareWar = { viewModel.declareWar() },
-                        onRequestPeace = { viewModel.requestPeace() },
-                        onToggleSpeed = {
-                            val next = when (uiState.simSpeed) {
-                                1.0f -> 1.5f
-                                1.5f -> 2.0f
-                                else -> 1.0f
-                            }
-                            viewModel.setSimSpeed(next)
-                        },
-                        onToggleSound = { viewModel.toggleSound() },
-                        onPause = { viewModel.togglePause() }
-                    )
-                    IdleWorkersButton(
-                        idleCount = idleWorkersCount,
-                        onClick = { viewModel.selectNextIdleWorker() },
-                        modifier = Modifier.align(Alignment.Start)
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        TopResourceHud(
-                            gameState = gameState,
-                            popUsed = popUsed,
-                            storageCap = storageCap,
-                            outsideMilitaryCount = outsideCount,
-                            peaceCooldownSec = peaceCooldownSec,
-                            simSpeed = uiState.simSpeed,
-                            isPaused = uiState.isPaused,
-                            onDeclareWar = { viewModel.declareWar() },
-                            onRequestPeace = { viewModel.requestPeace() },
-                            onToggleSpeed = {
-                                val next = when (uiState.simSpeed) {
-                                    1.0f -> 1.5f
-                                    1.5f -> 2.0f
-                                    else -> 1.0f
-                                }
-                                viewModel.setSimSpeed(next)
-                            },
-                            onToggleSound = { viewModel.toggleSound() },
-                            onPause = { viewModel.togglePause() },
-                            modifier = Modifier.weight(1f)
-                        )
-                        IdleWorkersButton(
-                            idleCount = idleWorkersCount,
-                            onClick = { viewModel.selectNextIdleWorker() }
-                        )
-                    }
-                }
+                TopResourceHud(
+                    gameState = gameState,
+                    popUsed = popUsed,
+                    idleWorkersCount = idleWorkersCount,
+                    storageCap = storageCap,
+                    outsideMilitaryCount = outsideCount,
+                    peaceCooldownSec = peaceCooldownSec,
+                    simSpeed = uiState.simSpeed,
+                    isPaused = uiState.isPaused,
+                    onIdleWorkersClick = { viewModel.selectNextIdleWorker() },
+                    onDeclareWar = { viewModel.declareWar() },
+                    onRequestPeace = { viewModel.requestPeace() },
+                    onToggleSpeed = {
+                        val next = when (uiState.simSpeed) {
+                            1.0f -> 1.5f
+                            1.5f -> 2.0f
+                            else -> 1.0f
+                        }
+                        viewModel.setSimSpeed(next)
+                    },
+                    onToggleSound = { viewModel.toggleSound() },
+                    onPause = { viewModel.togglePause() }
+                )
 
-                // Active command mode instruction banner
                 if (uiState.commandMode != CommandMode.NORMAL) {
                     CommandModeBanner(uiState.commandMode) { viewModel.cancelCommandMode() }
                 }
 
-                // Clear vulnerability / returning-to-peace / enemy-exposed status banners
-                if (gameState.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.WAR && !gameState.playerKingdom.defeated) {
-                    Surface(
-                        color = com.example.ui.theme.CrimsonEnemy.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.2.dp, BrightGold),
-                        modifier = Modifier.testTag("kingdom_vulnerable_banner")
-                    ) {
-                        Text(
-                            "تحذير: مملكتك مكشوفة للغزو والهجوم حتى يعود جيشك ويستقر الوضع",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = com.example.ui.theme.ParchmentText,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
-                } else if (gameState.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.RETURNING_TO_PEACE && !gameState.playerKingdom.defeated) {
-                    val details = buildList {
-                        if (outsideCount > 0) add("قوات بالخارج: $outsideCount")
-                        if (peaceCooldownSec > 0) add("مهلة السلام: ${peaceCooldownSec}ث")
-                    }.joinToString(" • ")
-                    Surface(
-                        color = com.example.ui.theme.AmberReturning.copy(alpha = 0.94f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.2.dp, CarvedStoneDark),
-                        modifier = Modifier.testTag("kingdom_returning_banner")
-                    ) {
-                        Text(
-                            if (details.isNotEmpty()) "عودة للحماية ($details) — تجنّب القتال لاستعادة السلام"
-                            else "عودة للحماية: انتظر هدوء القتال لاستعادة السلام الكامل",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CarvedStoneDark,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
-                } else if (
-                    gameState.enemyKingdom.peaceWarState == com.example.game.model.PeaceWarState.WAR &&
-                    !gameState.enemyKingdom.defeated &&
-                    gameState.playerKingdom.peaceWarState == com.example.game.model.PeaceWarState.PEACE
-                ) {
-                    Surface(
-                        color = com.example.ui.theme.AmberReturning.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.2.dp, CarvedStoneDark),
-                        modifier = Modifier.testTag("enemy_exposed_banner")
-                    ) {
-                        Text(
-                            "المملكة المعادية مكشوفة الآن بسبب خروج جيشها!",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CarvedStoneDark,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                // Active tappable early-warning alert banner (tapping locates threat on map)
-                val latestActiveAlert = gameState.warAlerts.firstOrNull { it.isActive }
-                if (latestActiveAlert != null && uiState.activePanel == ActivePanel.NONE) {
-                    com.example.ui.components.ActiveAlertBanner(
-                        alert = latestActiveAlert,
-                        onLocate = { viewModel.focusAlert(latestActiveAlert.id) },
-                        onOpenOverview = { viewModel.setPanel(ActivePanel.WAR_OVERVIEW) }
-                    )
-                }
-
-                // Live status toast pill
+                // Compact translucent toast pill
                 AnimatedVisibility(visible = uiState.toastAr != null && uiState.activePanel == ActivePanel.NONE) {
                     uiState.toastAr?.let { msg ->
                         Surface(
                             onClick = { viewModel.dismissToast() },
-                            color = CarvedStoneDark.copy(alpha = 0.94f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.2.dp, BronzeBevel.copy(alpha = 0.8f))
+                            color = Color(0x99101412),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.8.dp, BronzeBevel.copy(alpha = 0.65f))
                         ) {
                             Text(
                                 msg,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = BrightGold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                             )
-                        }
-                    }
-                }
-
-                // Quick Settlement switcher pills (appear once player founds external settlements)
-                if (gameState.playerKingdom.settlements.isNotEmpty() && uiState.activePanel == ActivePanel.NONE) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.Start)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        gameState.playerKingdom.settlements.forEach { s ->
-                            val isSelected = s.id == uiState.selectedSettlementId
-                            Surface(
-                                onClick = { viewModel.focusSettlement(s.id) },
-                                color = if (isSelected) CarvedStoneMid else CarvedStoneDark.copy(alpha = 0.90f),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.2.dp, if (isSelected) BrightGold else BronzeEdge),
-                                modifier = Modifier.height(48.dp).testTag("settlement_chip_${s.id}")
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                                    Text(s.nameAr, style = MaterialTheme.typography.labelSmall, color = if (isSelected) BrightGold else ParchmentText)
-                                }
-                            }
                         }
                     }
                 }
             }
 
-            // BOTTOM-END: Interactive Minimap (compact on short landscape screens, lifted on portrait)
-            MinimapPanel(
-                gameState = gameState,
-                chunkManager = worldManager.chunkManager,
-                camera = uiState.camera,
-                onJump = { wx, wy -> viewModel.jumpCameraTo(wx, wy) },
+            // BOTTOM-START: Single toggle icon + collapsible icon-only command bar (auto-hides after 6s)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    color = Color(0x88101412),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, if (isBottomBarOpen) BrightGold else Color(0x66D9C6A0))
+                ) {
+                    IconButton(
+                        onClick = {
+                            isBottomBarOpen = !isBottomBarOpen
+                            if (isBottomBarOpen) bottomBarTick++
+                        },
+                        modifier = Modifier.testTag("bottom_bar_toggle_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (isBottomBarOpen) Icons.Default.Close else Icons.Default.Apps,
+                            contentDescription = if (isBottomBarOpen) "إخفاء الشريط" else "إظهار الأدوات",
+                            tint = BrightGold,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = isBottomBarOpen,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    BottomCommandBar(
+                        onOpenBuild = { viewModel.setPanel(ActivePanel.BUILD) },
+                        onPlantTree = { viewModel.setCommandMode(CommandMode.PLANT_TREE) },
+                        onOpenSettlements = { viewModel.setPanel(ActivePanel.SETTLEMENTS) },
+                        onToggleMinimap = { showMinimap = !showMinimap },
+                        onOpenWarOverview = { viewModel.setPanel(ActivePanel.WAR_OVERVIEW) },
+                        activeAlertsCount = gameState.warAlerts.count { it.isActive },
+                        onOpenResearch = { viewModel.setPanel(ActivePanel.RESEARCH) },
+                        onOpenRoc = { viewModel.setPanel(ActivePanel.ROC) },
+                        onSelectAllMilitary = { viewModel.selectAllMilitary() },
+                        onSelectAllWorkers = { viewModel.selectAllWorkers() },
+                        onFocusRoc = { viewModel.focusRoc() },
+                        onOpenMenu = { viewModel.setPanel(ActivePanel.PAUSE) },
+                        onInteraction = { bottomBarTick++ }
+                    )
+                }
+            }
+
+            // BOTTOM-END: Minimap shown ONLY when toggled via its icon
+            AnimatedVisibility(
+                visible = showMinimap && uiState.activePanel == ActivePanel.NONE,
+                enter = fadeIn(),
+                exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(bottom = if (isPortrait) 64.dp else 0.dp)
-            )
+                    .padding(bottom = 2.dp)
+            ) {
+                MinimapPanel(
+                    gameState = gameState,
+                    chunkManager = worldManager.chunkManager,
+                    camera = uiState.camera,
+                    onJump = { wx, wy -> viewModel.jumpCameraTo(wx, wy) },
+                    onClose = { showMinimap = false }
+                )
+            }
 
-            // BOTTOM-CENTER / BOTTOM-START: Quick one-handed RTS Command Bar (never overlaps Minimap)
-            BottomCommandBar(
-                onOpenBuild = { viewModel.setPanel(ActivePanel.BUILD) },
-                onPlantTree = { viewModel.setCommandMode(CommandMode.PLANT_TREE) },
-                onOpenSettlements = { viewModel.setPanel(ActivePanel.SETTLEMENTS) },
-                onOpenWarOverview = { viewModel.setPanel(ActivePanel.WAR_OVERVIEW) },
-                activeAlertsCount = gameState.warAlerts.count { it.isActive },
-                onOpenResearch = { viewModel.setPanel(ActivePanel.RESEARCH) },
-                onOpenRoc = { viewModel.setPanel(ActivePanel.ROC) },
-                onSelectAllMilitary = { viewModel.selectAllMilitary() },
-                onSelectAllWorkers = { viewModel.selectAllWorkers() },
-                onFocusRoc = { viewModel.focusRoc() },
-                onOpenMenu = { viewModel.setPanel(ActivePanel.PAUSE) },
-                modifier = Modifier
-                    .align(if (isPortrait) Alignment.BottomCenter else Alignment.BottomStart)
-                    .padding(end = minimapReservedEnd)
-            )
-
-            // BOTTOM-START (lifted cleanly above command bar): Contextual Selection Card
-            if (uiState.activePanel == ActivePanel.NONE) {
+            // Contextual Selection Card (small side-anchored card, translucent, with close button)
+            if (uiState.activePanel == ActivePanel.NONE && !showMinimap) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
+                        .align(Alignment.BottomEnd)
                         .padding(bottom = cardBottomPadding)
+                        .widthIn(max = sidePanelMaxWidth)
                         .heightIn(max = cardMaxHeight)
                 ) {
                     when {
@@ -391,26 +332,38 @@ fun GameScreen(
                         uiState.selectedRoc -> {
                             val exploring = gameState.playerRoc.autoExplore
                             Surface(
-                                color = ObsidianPanel,
+                                color = Color(0xC6101412),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, BrightGold),
+                                border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.8f)),
                                 modifier = Modifier
-                                    .widthIn(max = 350.dp)
+                                    .widthIn(max = sidePanelMaxWidth)
                                     .padding(4.dp)
                                     .testTag("roc_quick_card")
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    modifier = Modifier.padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Text(
-                                        "طائر الرخ الأسطوري" + if (exploring) " • يستكشف تلقائياً" else "",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = BrightGold
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "طائر الرخ" + if (exploring) " • استكشاف" else "",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = BrightGold
+                                        )
+                                        IconButton(
+                                            onClick = { viewModel.clearSelection() },
+                                            modifier = Modifier.testTag("roc_quick_close_btn")
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = ParchmentText, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
                                     Row(
                                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Button(
                                             onClick = { viewModel.toggleRocAutoExplore() },
@@ -421,7 +374,7 @@ fun GameScreen(
                                             modifier = Modifier.height(48.dp).testTag("roc_quick_auto_explore_btn")
                                         ) {
                                             Text(
-                                                if (exploring) "إيقاف الاستكشاف" else "استكشاف تلقائي",
+                                                if (exploring) "إيقاف" else "استكشاف",
                                                 style = MaterialTheme.typography.labelSmall
                                             )
                                         }
@@ -442,12 +395,13 @@ fun GameScreen(
                             val hasMilitary = selectedUnits.any { it.type.isMilitary }
                             val leadUnit = selectedUnits.firstOrNull()
                             Surface(
-                                color = CarvedStoneDark.copy(alpha = 0.96f),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.8.dp, BronzeBevel),
+                                color = Color(0xC6101412),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.2.dp, BronzeBevel.copy(alpha = 0.78f)),
                                 modifier = Modifier
-                                    .widthIn(max = 365.dp)
+                                    .widthIn(max = sidePanelMaxWidth)
                                     .padding(4.dp)
+                                    .testTag("unit_selection_card")
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -456,49 +410,55 @@ fun GameScreen(
                                     verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (leadUnit != null) {
-                                            UnitPortrait(unitType = leadUnit.type, faction = leadUnit.faction, size = 46.dp)
-                                        }
-                                        Column {
-                                            Text(
-                                                "المحدد: ${uiState.selectedUnitIds.size} وحدة" + if (hasMilitary) " (أوامر عسكرية)" else " (عمال)",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = BrightGold
-                                            )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
                                             if (leadUnit != null) {
-                                                Text(
-                                                    "${leadUnit.type.labelAr} • الصحة ${leadUnit.hp.toInt()}/${leadUnit.maxHp.toInt()}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = ParchmentText
-                                                )
+                                                UnitPortrait(unitType = leadUnit.type, faction = leadUnit.faction, size = 40.dp)
                                             }
+                                            Column {
+                                                Text(
+                                                    "${uiState.selectedUnitIds.size} وحدة",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = BrightGold
+                                                )
+                                                if (leadUnit != null) {
+                                                    Text(
+                                                        "${leadUnit.type.labelAr} • ${leadUnit.hp.toInt()}/${leadUnit.maxHp.toInt()}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = ParchmentText
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.clearSelection() },
+                                            modifier = Modifier.testTag("unit_card_close_btn")
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = ParchmentText, modifier = Modifier.size(18.dp))
                                         }
                                     }
                                     if (!hasMilitary) {
-                                        Text(
-                                            "انقر على الأرض للتحرك، المورد للجمع، أو مبنى متضرر للإصلاح",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = ParchmentText
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Button(
-                                                onClick = { viewModel.orderStop() },
-                                                modifier = Modifier.height(48.dp).testTag("cmd_worker_stop_btn")
-                                            ) { Text("إيقاف", style = MaterialTheme.typography.labelSmall) }
-                                        }
+                                        Button(
+                                            onClick = { viewModel.orderStop() },
+                                            modifier = Modifier.height(48.dp).testTag("cmd_worker_stop_btn")
+                                        ) { Text("إيقاف", style = MaterialTheme.typography.labelSmall) }
                                     } else {
                                         Row(
                                             modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Button(
                                                 onClick = { viewModel.setCommandMode(CommandMode.ORDER_GROUP_ATTACK) },
                                                 colors = ButtonDefaults.buttonColors(containerColor = CrimsonEnemy, contentColor = ParchmentText),
                                                 modifier = Modifier.height(48.dp).testTag("cmd_group_attack_btn")
-                                            ) { Text("هجوم جماعي", style = MaterialTheme.typography.labelSmall) }
+                                            ) { Text("هجوم", style = MaterialTheme.typography.labelSmall) }
                                             Button(
                                                 onClick = { viewModel.setCommandMode(CommandMode.ORDER_ATTACK_MOVE) },
                                                 colors = ButtonDefaults.buttonColors(containerColor = CrimsonEnemy.copy(alpha = 0.85f), contentColor = ParchmentText),
@@ -515,25 +475,25 @@ fun GameScreen(
                                             Button(
                                                 onClick = { viewModel.setCommandMode(CommandMode.ORDER_GUARD_LOCATION) },
                                                 modifier = Modifier.height(48.dp).testTag("cmd_guard_location_btn")
-                                            ) { Text("حراسة موقع", style = MaterialTheme.typography.labelSmall) }
+                                            ) { Text("حراسة", style = MaterialTheme.typography.labelSmall) }
                                         }
                                         Row(
                                             modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Button(
                                                 onClick = { viewModel.orderAttackPriority(AttackPriority.TOWERS) },
                                                 modifier = Modifier.height(48.dp).testTag("cmd_priority_towers_btn")
-                                            ) { Text("أولوية الأبراج", style = MaterialTheme.typography.labelSmall) }
+                                            ) { Text("الأبراج", style = MaterialTheme.typography.labelSmall) }
                                             Button(
                                                 onClick = { viewModel.orderAttackPriority(AttackPriority.ECONOMIC) },
                                                 modifier = Modifier.height(48.dp).testTag("cmd_priority_economic_btn")
-                                            ) { Text("أولوية الاقتصاد", style = MaterialTheme.typography.labelSmall) }
+                                            ) { Text("الاقتصاد", style = MaterialTheme.typography.labelSmall) }
                                             Button(
                                                 onClick = { viewModel.requestReinforcements() },
                                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPeace, contentColor = ObsidianSolid),
                                                 modifier = Modifier.height(48.dp).testTag("cmd_reinforcements_btn")
-                                            ) { Text("طلب تعزيزات", style = MaterialTheme.typography.labelSmall) }
+                                            ) { Text("تعزيزات", style = MaterialTheme.typography.labelSmall) }
                                             Button(
                                                 onClick = { viewModel.orderRetreat() },
                                                 colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = ObsidianSolid),
@@ -543,13 +503,8 @@ fun GameScreen(
                                                 onClick = { viewModel.recallAndReloadIntoRoc() },
                                                 colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = ObsidianSolid),
                                                 modifier = Modifier.height(48.dp).testTag("cmd_reload_roc_btn")
-                                            ) { Text("تحميل بالرخ", style = MaterialTheme.typography.labelSmall) }
+                                            ) { Text("للرخ", style = MaterialTheme.typography.labelSmall) }
                                         }
-                                        Text(
-                                            "انقر مباشرة على عدو لتنفيذ هجوم مباشر، أو على الأرض للتحرك",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = ParchmentText
-                                        )
                                     }
                                 }
                             }
@@ -558,11 +513,13 @@ fun GameScreen(
                 }
             }
 
-            // CENTER MODAL PANELS (Build / Research / Roc Command / Pause / Save-Load / Settings)
+            // SIDE-ANCHORED TRANSLUCENT PANELS (never > 1/3 screen width in landscape, compact & closable)
             if (uiState.activePanel != ActivePanel.NONE) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.Center)
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 44.dp, bottom = 8.dp)
+                        .widthIn(max = sidePanelMaxWidth)
                         .heightIn(max = modalMaxHeight)
                 ) {
                     when (uiState.activePanel) {
@@ -618,7 +575,7 @@ fun GameScreen(
                             onFoundNewSettlement = { viewModel.startFoundSettlement() },
                             onClose = { viewModel.setPanel(ActivePanel.NONE) }
                         )
-                        ActivePanel.WAR_OVERVIEW -> com.example.ui.components.WarOverviewPanel(
+                        ActivePanel.WAR_OVERVIEW -> WarOverviewPanel(
                             gameState = gameState,
                             onDeclareWar = { viewModel.declareWarAgainstKingdom(it) },
                             onNegotiatePeace = { viewModel.negotiatePeaceWithKingdom(it) },
@@ -636,36 +593,45 @@ fun GameScreen(
                 }
             }
 
-            // Pre-deployment Arabic War Warning Confirmation Dialog
+            // Pre-deployment Arabic War Warning Confirmation Dialog (compact translucent side/center card)
             if (uiState.pendingWarWarning != null) {
                 Surface(
-                    color = CarvedStoneDark.copy(alpha = 0.98f),
+                    color = Color(0xD9141010),
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(2.2.dp, CrimsonEnemy),
+                    border = BorderStroke(1.6.dp, CrimsonEnemy),
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .widthIn(max = 420.dp)
-                        .padding(12.dp)
+                        .widthIn(max = 320.dp)
+                        .padding(10.dp)
                         .testTag("war_deployment_warning_dialog")
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "تحذير الحرب",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = BrightGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(onClick = { viewModel.cancelPendingDeployment() }) {
+                                Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = ParchmentText, modifier = Modifier.size(18.dp))
+                            }
+                        }
                         Text(
-                            "تحذير: خروج الجيش يفعّل حالة الحرب",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = BrightGold,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "إرسال أي وحدة عسكرية خارج حدود مملكتك أو مستوطناتك سيُعطّل حماية السلام فوراً ويُعرّض مملكتك الرئيسية للغزو والهجوم حتى تعود جميع القوات وينتهي القتال وتنقضي مهلة السلام.",
+                            "خروج الجيش يعطّل حماية السلام ويعرّض مملكتك للهجوم.",
                             style = MaterialTheme.typography.bodySmall,
                             color = ParchmentText
                         )
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Button(
@@ -676,7 +642,7 @@ fun GameScreen(
                                     .height(48.dp)
                                     .testTag("cancel_war_deploy_btn")
                             ) {
-                                Text("إلغاء (البقاء في السلام)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Text("إلغاء", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             }
                             Button(
                                 onClick = { viewModel.confirmPendingDeployment() },
@@ -686,7 +652,7 @@ fun GameScreen(
                                     .height(48.dp)
                                     .testTag("confirm_war_deploy_btn")
                             ) {
-                                Text("متابعة وإرسال القوات", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Text("متابعة", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -696,28 +662,29 @@ fun GameScreen(
             // Victory / Defeat Overlay
             if (gameState.outcome != MatchOutcome.ONGOING) {
                 Surface(
-                    color = ObsidianPanel,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(2.dp, if (gameState.outcome == MatchOutcome.VICTORY) EmeraldPeace else CrimsonEnemy),
-                    modifier = Modifier.align(Alignment.Center)
+                    color = Color(0xD9101412),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.6.dp, if (gameState.outcome == MatchOutcome.VICTORY) EmeraldPeace else CrimsonEnemy),
+                    modifier = Modifier.align(Alignment.Center).widthIn(max = 320.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(24.dp),
+                        modifier = Modifier.padding(18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             if (gameState.outcome == MatchOutcome.VICTORY) "انتصار عظيم!" else "سقطت المملكة",
-                            style = MaterialTheme.typography.displayLarge,
+                            style = MaterialTheme.typography.titleLarge,
                             color = if (gameState.outcome == MatchOutcome.VICTORY) EmeraldPeace else CrimsonEnemy
                         )
-                        Text(gameState.statusMessageAr, style = MaterialTheme.typography.bodyMedium, color = ParchmentText)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(gameState.statusMessageAr, style = MaterialTheme.typography.bodySmall, color = ParchmentText)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { viewModel.startNewGame(gameState.difficulty) },
-                                colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = ObsidianSolid)
-                            ) { Text("معركة جديدة") }
-                            Button(onClick = { viewModel.returnToMenu() }) { Text("القائمة الرئيسية") }
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalGold, contentColor = ObsidianSolid),
+                                modifier = Modifier.height(48.dp)
+                            ) { Text("جديدة") }
+                            Button(onClick = { viewModel.returnToMenu() }, modifier = Modifier.height(48.dp)) { Text("القائمة") }
                         }
                     }
                 }
