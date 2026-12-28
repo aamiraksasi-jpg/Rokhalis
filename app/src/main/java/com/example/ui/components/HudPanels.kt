@@ -65,9 +65,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
 import com.example.game.config.GameConfig
 import com.example.game.data.SaveSlotEntity
 import com.example.game.engine.ChunkManager
@@ -1121,6 +1126,18 @@ fun BuildMenuPanel(
                 Text("قائمة البناء والتشييد", style = MaterialTheme.typography.titleMedium, color = BrightGold)
                 IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = ParchmentText) }
             }
+            val buildPreview = if (LocalInspectionMode.current) painterResource(R.drawable.rts_buildings_sheet_1798409352672) else null
+            AsyncImage(
+                model = R.drawable.rts_buildings_sheet_1798409352672,
+                contentDescription = "تصميم المباني والموارد",
+                placeholder = buildPreview,
+                error = buildPreview,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(82.dp)
+                    .clip(RoundedCornerShape(8.dp))
+            )
             categories.forEach { (title, items) ->
                 Text(title, style = MaterialTheme.typography.labelLarge, color = RoyalGold, fontWeight = FontWeight.Bold)
                 items.forEach { type ->
@@ -1457,6 +1474,18 @@ fun SettlementsOverviewPanel(
                     Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = ParchmentText)
                 }
             }
+            val stlPreview = if (LocalInspectionMode.current) painterResource(R.drawable.rokhalis_rts_scene_1798409351905) else null
+            AsyncImage(
+                model = R.drawable.rokhalis_rts_scene_1798409351905,
+                contentDescription = "مشهد البيئة الاستراتيجية للمستوطنات",
+                placeholder = stlPreview,
+                error = stlPreview,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(86.dp)
+                    .clip(RoundedCornerShape(8.dp))
+            )
 
             // Player empire statistics summary
             Surface(color = WalnutWoodDark, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, LapisPlayer), modifier = Modifier.fillMaxWidth()) {

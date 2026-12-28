@@ -46,10 +46,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
 import com.example.game.data.SaveSlotEntity
 import com.example.game.engine.WorldManager
 import com.example.game.model.AttackPriority
@@ -349,11 +355,26 @@ fun GameScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            "طائر الرخ" + if (exploring) " • استكشاف" else "",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = BrightGold
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            val previewRoc = if (LocalInspectionMode.current) painterResource(R.drawable.mythical_roc_unit_1798409352214) else null
+                                            AsyncImage(
+                                                model = R.drawable.mythical_roc_unit_1798409352214,
+                                                contentDescription = "طائر الرخ",
+                                                placeholder = previewRoc,
+                                                error = previewRoc,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(40.dp).clip(CircleShape)
+                                            )
+                                            Text(
+                                                "طائر الرخ" + if (exploring) " • استكشاف" else "",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = BrightGold
+                                            )
+                                        }
                                         IconButton(
                                             onClick = { viewModel.clearSelection() },
                                             modifier = Modifier.testTag("roc_quick_close_btn")

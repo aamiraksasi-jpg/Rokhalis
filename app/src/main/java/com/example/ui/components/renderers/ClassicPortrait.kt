@@ -40,14 +40,20 @@ fun BuildingPortrait(
             .background(Brush.verticalGradient(listOf(Color(0xFF4A663B), Color(0xFF2D4124))))
             .border(1.5.dp, BronzeBevel, RoundedCornerShape(8.dp))
     ) {
-        val pad = this.size.width * 0.10f
-        val inner = this.size.width - pad * 2f
-        val tilePx = inner / building.sizeTiles.coerceAtLeast(1)
-        val mock = building.copy(buildProgress = 1f, isComplete = true, hp = building.maxHp)
-        drawClassicBuilding(
+        val sz = building.sizeTiles.coerceAtLeast(1)
+        val tilePx = (this.size.width * 0.56f) / sz
+        val mock = building.copy(tileX = 0, tileY = 0, buildProgress = 1f, isComplete = true, hp = building.maxHp)
+        val iso = IsoProjector(
+            centerX = sz * 0.5f,
+            centerY = sz * 0.5f,
+            screenCenterX = this.size.width * 0.5f,
+            screenCenterY = this.size.height * 0.66f,
+            tilePx = tilePx
+        )
+        drawIsoBuilding(
+            iso = iso,
             b = mock,
-            topLeft = Offset(pad, pad),
-            tilePx = tilePx,
+            baseZ = 0f,
             selected = false,
             time = 0.6f,
             textMeasurer = null

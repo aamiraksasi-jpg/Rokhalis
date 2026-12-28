@@ -25,7 +25,6 @@ import com.example.ui.theme.CrimsonGlow
 import com.example.ui.theme.EmeraldPeace
 import com.example.ui.theme.LapisGlow
 import com.example.ui.theme.LapisPlayer
-import com.example.ui.theme.RoofSlate
 import com.example.ui.theme.RoofTerracotta
 import com.example.ui.theme.RoofTimber
 import com.example.ui.theme.RoyalGold
@@ -34,797 +33,351 @@ import com.example.ui.theme.StoneMasonryDark
 import kotlin.math.sin
 
 /**
- * Original classic RTS oblique 2.5D building renderer with grounded shadows
- * and sunlit/shaded planes. Building silhouettes remain strictly identical
- * to level 1 across upgrades (level is indicated via the compact badge only).
+ * TRUE 2:1 Isometric 3D RTS building renderer.
+ * Every structure sits on a rotated diamond footprint with a warm sunlit Left (SW) wall,
+ * deeply shaded Right (SE) wall, sharp vertical corner edge, diamond-aligned 3D roofs,
+ * and perspective-skewed windows/doors flushed onto the angled walls.
+ * Silhouettes remain strictly level-1 across upgrades (level shown via compact badge).
  */
-fun DrawScope.drawClassicBuilding(
+fun DrawScope.drawIsoBuilding(
+    iso: IsoProjector,
     b: Building,
-    topLeft: Offset,
-    tilePx: Float,
+    baseZ: Float,
     selected: Boolean,
     time: Float,
     textMeasurer: TextMeasurer? = null,
     customTeamColor: Color? = null,
     customTeamGlow: Color? = null
 ) {
-    val w = b.sizeTiles * tilePx
-    val h = b.sizeTiles * tilePx
+    val x0 = b.tileX.toFloat()
+    val y0 = b.tileY.toFloat()
+    val sz = b.sizeTiles.toFloat()
+    val x1 = x0 + sz
+    val y1 = y0 + sz
+
     val teamColor = customTeamColor ?: if (b.faction == Faction.PLAYER) LapisPlayer else CrimsonEnemy
     val teamBright = customTeamGlow ?: if (b.faction == Faction.PLAYER) LapisGlow else CrimsonGlow
-    val alpha = if (b.isComplete) 1f else 0.72f
-    val outline = Color(0xFF211A14).copy(alpha = alpha)
+    val alpha = if (b.isComplete) 1f else 0.78f
+    val outline = Color(0xFF1A1410).copy(alpha = alpha)
 
-    // Selection aura ring
+    // True isometric diamond selection halo
     if (selected) {
-        drawRoundRect(
+        drawIsoQuad(
+            iso, x0 - 0.14f, y0 - 0.14f, x1 + 0.14f, y1 + 0.14f, baseZ + 0.02f,
             color = BrightGold.copy(alpha = 0.24f),
-            topLeft = Offset(topLeft.x - 5f, topLeft.y - 5f),
-            size = Size(w + 10f, h + 10f),
-            cornerRadius = CornerRadius(12f, 12f)
-        )
-        drawRoundRect(
-            color = BrightGold,
-            topLeft = Offset(topLeft.x - 5f, topLeft.y - 5f),
-            size = Size(w + 10f, h + 10f),
-            cornerRadius = CornerRadius(12f, 12f),
-            style = Stroke(width = 3.2f)
+            strokeColor = BrightGold,
+            strokeWidth = 3.0f
         )
     }
 
-    // Oblique sunlit ground shadow & subtle 3D base side-depth (consistent top-left sun)
-    if (b.type != BuildingType.FARM) {
-        drawRoundRect(
-            color = Color(0x52000000),
-            topLeft = Offset(topLeft.x + w * 0.11f, topLeft.y + h * 0.15f),
-            size = Size(w * 0.96f, h * 0.90f),
-            cornerRadius = CornerRadius(w * 0.09f, w * 0.09f)
-        )
-        val sideFace = Path().apply {
-            moveTo(topLeft.x + w * 0.88f, topLeft.y + h * 0.26f)
-            lineTo(topLeft.x + w * 0.96f, topLeft.y + h * 0.34f)
-            lineTo(topLeft.x + w * 0.96f, topLeft.y + h * 0.90f)
-            lineTo(topLeft.x + w * 0.88f, topLeft.y + h * 0.84f)
-            close()
-        }
-        drawPath(sideFace, color = Color(0x38201912).copy(alpha = alpha))
-    }
-
-    // Always render level-1 geometry so upgraded buildings preserve their original silhouette
-    val visualLevel = 1
     when (b.type) {
-        BuildingType.TOWN_CENTER -> drawTownCenter(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
-        BuildingType.SETTLEMENT_CENTER -> drawSettlementCenter(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
-        BuildingType.HOUSE -> drawHouse(topLeft, w, h, visualLevel, teamColor, teamBright, outline, alpha)
-        BuildingType.STORAGE -> drawStorage(topLeft, w, h, visualLevel, teamColor, teamBright, outline, alpha)
-        BuildingType.MARKET -> drawMarket(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
-        BuildingType.FARM -> drawFarm(topLeft, w, h, visualLevel, b.farmState?.stage ?: CropStage.EMPTY, outline, time, alpha)
-        BuildingType.BARRACKS -> drawBarracks(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
-        BuildingType.TOWER -> drawWatchTower(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
-        BuildingType.WALL -> drawWall(topLeft, w, h, visualLevel, teamColor, teamBright, outline, alpha)
-        BuildingType.GATE -> drawGate(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
-        BuildingType.ROC_NEST -> drawRocNest(topLeft, w, h, visualLevel, teamColor, teamBright, outline, time, alpha)
+        BuildingType.TOWN_CENTER -> drawIsoTownCenter(iso, x0, y0, x1, y1, baseZ, teamColor, teamBright, outline, time, alpha)
+        BuildingType.SETTLEMENT_CENTER -> drawIsoSettlementCenter(iso, x0, y0, x1, y1, baseZ, teamColor, teamBright, outline, time, alpha)
+        BuildingType.HOUSE -> drawIsoHouse(iso, x0, y0, x1, y1, baseZ, teamColor, outline, time, alpha)
+        BuildingType.STORAGE -> drawIsoStorage(iso, x0, y0, x1, y1, baseZ, teamColor, outline, alpha)
+        BuildingType.MARKET -> drawIsoMarket(iso, x0, y0, x1, y1, baseZ, teamColor, outline, time, alpha)
+        BuildingType.FARM -> drawIsoFarm(iso, x0, y0, x1, y1, baseZ, b.farmState?.stage ?: CropStage.EMPTY, time, alpha)
+        BuildingType.BARRACKS -> drawIsoBarracks(iso, x0, y0, x1, y1, baseZ, teamColor, teamBright, outline, time, alpha)
+        BuildingType.TOWER -> drawIsoWatchTower(iso, x0, y0, x1, y1, baseZ, teamColor, teamBright, outline, time, alpha)
+        BuildingType.WALL -> drawIsoWall(iso, x0, y0, x1, y1, baseZ, teamColor, outline, alpha)
+        BuildingType.GATE -> drawIsoGate(iso, x0, y0, x1, y1, baseZ, teamColor, teamBright, outline, time, alpha)
+        BuildingType.ROC_NEST -> drawIsoRocNest(iso, x0, y0, x1, y1, baseZ, teamColor, teamBright, outline, time, alpha)
     }
 
-    // Construction scaffolding overlay
+    // Timber construction scaffolding
     if (!b.isComplete) {
-        drawScaffolding(topLeft, w, h, b.buildProgress, outline)
+        val hZ = sz * 0.65f * b.buildProgress.coerceAtLeast(0.2f)
+        val corners = listOf(x0 + 0.08f to y0 + 0.08f, x1 - 0.08f to y0 + 0.08f, x1 - 0.08f to y1 - 0.08f, x0 + 0.08f to y1 - 0.08f)
+        corners.forEach { (cx, cy) ->
+            drawLine(Color(0xFF9C7245), iso.project(cx, cy, baseZ), iso.project(cx, cy, baseZ + hZ), strokeWidth = 2.6f)
+        }
     }
 
-    // Level badge & health/progress bars
+    // Level badge & HP/build/upgrade bars anchored cleanly above the 3D apex
+    val apexZ = baseZ + when (b.type) {
+        BuildingType.TOWN_CENTER -> 2.15f
+        BuildingType.SETTLEMENT_CENTER -> 1.68f
+        BuildingType.TOWER -> 2.45f
+        BuildingType.BARRACKS -> 1.65f
+        BuildingType.GATE -> 1.55f
+        BuildingType.HOUSE, BuildingType.STORAGE -> 1.48f
+        BuildingType.MARKET -> 1.05f
+        BuildingType.WALL -> 1.15f
+        BuildingType.ROC_NEST -> 0.85f
+        BuildingType.FARM -> 0.40f
+    }
+    val apex = iso.project((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, apexZ)
+    val barW = (iso.tilePx * sz * 0.82f).coerceIn(30f, 84f)
+
     if (b.isComplete && b.level > 1 && textMeasurer != null) {
-        val lx = topLeft.x + w - 22f
-        val ly = topLeft.y - 4f
-        drawRoundRect(
-            color = Color(0xEE221C16),
-            topLeft = Offset(lx, ly),
-            size = Size(24f, 15f),
-            cornerRadius = CornerRadius(4f, 4f)
-        )
-        drawRoundRect(
-            color = BronzeBevel,
-            topLeft = Offset(lx, ly),
-            size = Size(24f, 15f),
-            cornerRadius = CornerRadius(4f, 4f),
-            style = Stroke(width = 1.2f)
-        )
-        drawText(
-            textMeasurer = textMeasurer,
-            text = "م${b.level}",
-            topLeft = Offset(lx + 4f, ly + 1f),
-            style = TextStyle(color = BrightGold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        )
+        val lx = apex.x + barW * 0.25f
+        val ly = apex.y - 16f
+        drawRoundRect(Color(0xEE1E1812), Offset(lx, ly), Size(25f, 15f), CornerRadius(4f, 4f))
+        drawRoundRect(BronzeBevel, Offset(lx, ly), Size(25f, 15f), CornerRadius(4f, 4f), style = Stroke(1.2f))
+        drawText(textMeasurer, "م${b.level}", Offset(lx + 4f, ly + 1f), style = TextStyle(color = BrightGold, fontSize = 9.sp, fontWeight = FontWeight.Bold))
     }
 
     if (b.isUpgrading && b.upgradeTotalSec > 0f) {
         val ratio = (1f - b.upgradeRemainingSec / b.upgradeTotalSec).coerceIn(0f, 1f)
-        drawBuildingBar(topLeft.x + 2f, topLeft.y - 16f, w - 4f, ratio, BrightGold)
+        drawIsoBar(apex.x - barW * 0.5f, apex.y - 10f, barW, ratio, BrightGold)
     } else if (!b.isComplete) {
-        drawBuildingBar(topLeft.x + 2f, topLeft.y - 10f, w - 4f, b.buildProgress, AmberReturning)
+        drawIsoBar(apex.x - barW * 0.5f, apex.y - 8f, barW, b.buildProgress, AmberReturning)
     } else if (b.hp < b.maxHp) {
-        drawBuildingBar(
-            topLeft.x + 2f,
-            topLeft.y - 10f,
-            w - 4f,
-            b.hp / b.maxHp,
-            if (b.faction == Faction.PLAYER) EmeraldPeace else CrimsonGlow
-        )
+        drawIsoBar(apex.x - barW * 0.5f, apex.y - 8f, barW, b.hp / b.maxHp, if (b.faction == Faction.PLAYER) EmeraldPeace else CrimsonGlow)
     }
 }
 
-private fun DrawScope.drawTownCenter(
-    tl: Offset,
-    w: Float,
-    h: Float,
-    level: Int,
-    teamColor: Color,
-    teamBright: Color,
-    outline: Color,
-    time: Float,
-    alpha: Float
+private fun DrawScope.drawIsoTownCenter(
+    iso: IsoProjector,
+    x0: Float, y0: Float, x1: Float, y1: Float, baseZ: Float,
+    teamColor: Color, teamBright: Color, outline: Color, time: Float, alpha: Float
 ) {
-    val wallColor = (if (level >= 2) StoneMasonry else Color(0xFFB5A992)).copy(alpha = alpha)
-    val wallDark = (if (level >= 2) StoneMasonryDark else Color(0xFF7D725F)).copy(alpha = alpha)
-    val roofColor = (if (level >= 3) RoofSlate else if (level == 2) RoofTerracotta else RoofTimber).copy(alpha = alpha)
+    // 1. Stepped stone courtyard terrace
+    drawIsoBox3D(iso, x0 + 0.04f, y0 + 0.04f, x1 - 0.04f, y1 - 0.04f, baseZ, 0.22f, Color(0xFF948A78), topColor = Color(0xFFBDB19A), outline = outline, alpha = alpha, masonryCourses = 2)
 
-    // Paved courtyard plinth
-    drawRoundRect(wallDark, Offset(tl.x + w * 0.03f, tl.y + h * 0.08f), Size(w * 0.94f, h * 0.88f), CornerRadius(6f, 6f))
-    drawRoundRect(outline, Offset(tl.x + w * 0.03f, tl.y + h * 0.08f), Size(w * 0.94f, h * 0.88f), CornerRadius(6f, 6f), style = Stroke(1.6f))
+    // 2. Main lower stone hall wing
+    drawIsoBox3D(iso, x0 + 0.24f, y0 + 0.24f, x1 - 0.24f, y1 - 0.24f, baseZ + 0.22f, 0.72f, Color(0xFFC2B59C), outline = outline, alpha = alpha, drawShadow = false, masonryCourses = 3)
+    drawIsoRoof3D(iso, x0 + 0.24f, y0 + 0.24f, x1 - 0.24f, y1 - 0.24f, baseZ + 0.94f, 0.58f, Color(0xFF8C4C2F), outline = outline, alpha = alpha, overhang = 0.14f)
 
-    // Rear stone fortress wall with sunlit face
-    drawRect(
-        brush = Brush.verticalGradient(listOf(wallColor, wallDark), tl.y + h * 0.24f, tl.y + h * 0.84f),
-        topLeft = Offset(tl.x + w * 0.14f, tl.y + h * 0.28f),
-        size = Size(w * 0.72f, h * 0.56f)
-    )
-    drawRect(outline, Offset(tl.x + w * 0.14f, tl.y + h * 0.28f), Size(w * 0.72f, h * 0.56f), style = Stroke(1.8f))
+    // 3. Central elevated royal keep tower
+    val cx0 = x0 + 0.85f; val cy0 = y0 + 0.85f; val cx1 = x1 - 0.85f; val cy1 = y1 - 0.85f
+    drawIsoBox3D(iso, cx0, cy0, cx1, cy1, baseZ + 0.94f, 0.72f, Color(0xFFD0C3AB), outline = outline, alpha = alpha, drawShadow = false, masonryCourses = 3)
+    drawIsoRoof3D(iso, cx0, cy0, cx1, cy1, baseZ + 1.66f, 0.62f, teamColor, outline = outline, alpha = alpha, overhang = 0.12f, pyramid = true)
 
-    // Masonry courses
-    for (row in 1..3) {
-        val ry = tl.y + h * (0.28f + row * 0.14f)
-        drawLine(outline.copy(alpha = 0.28f), Offset(tl.x + w * 0.15f, ry), Offset(tl.x + w * 0.85f, ry), strokeWidth = 1f)
-    }
+    // 4. Perspective-skewed grand royal gate & warm windows on angled walls
+    val midX = (x0 + x1) * 0.5f; val midY = (y0 + y1) * 0.5f
+    drawIsoWallOpeningLeft(iso, midX - 0.28f, midX + 0.28f, y1 - 0.24f, baseZ + 0.22f, baseZ + 0.68f, Color(0xFF1F140D), RoyalGold, alpha)
+    drawIsoWallOpeningLeft(iso, x0 + 0.42f, x0 + 0.70f, y1 - 0.24f, baseZ + 0.52f, baseZ + 0.76f, Color(0xFFFFD56B), outline, alpha)
+    drawIsoWallOpeningRight(iso, x1 - 0.24f, midY - 0.16f, midY + 0.16f, baseZ + 0.50f, baseZ + 0.74f, Color(0xFFFFB74D), outline, alpha)
 
-    // Main grand hall pitched roof
-    val hallRoof = Path().apply {
-        moveTo(tl.x + w * 0.08f, tl.y + h * 0.36f)
-        lineTo(tl.x + w * 0.50f, tl.y + h * 0.06f)
-        lineTo(tl.x + w * 0.92f, tl.y + h * 0.36f)
-        close()
-    }
-    drawPath(hallRoof, brush = Brush.linearGradient(listOf(roofColor.copy(alpha = alpha), roofColor.copy(alpha = alpha * 0.78f)), tl, Offset(tl.x + w, tl.y + h * 0.4f)))
-    drawPath(hallRoof, color = outline, style = Stroke(2f))
-    // Golden ridge beam on level 2+
-    drawLine(
-        if (level >= 2) BrightGold.copy(alpha = alpha) else Color(0xFF4A311E).copy(alpha = alpha),
-        Offset(tl.x + w * 0.50f, tl.y + h * 0.06f),
-        Offset(tl.x + w * 0.50f, tl.y + h * 0.36f),
-        strokeWidth = if (level >= 3) 3.4f else 2f
-    )
-
-    // Arched royal entrance gate
-    drawRoundRect(Color(0xFF3B2416).copy(alpha = alpha), Offset(tl.x + w * 0.40f, tl.y + h * 0.54f), Size(w * 0.20f, h * 0.30f), CornerRadius(w * 0.10f, w * 0.10f))
-    drawRoundRect(if (level >= 2) RoyalGold.copy(alpha = alpha) else outline, Offset(tl.x + w * 0.40f, tl.y + h * 0.54f), Size(w * 0.20f, h * 0.30f), CornerRadius(w * 0.10f, w * 0.10f), style = Stroke(1.8f))
-
-    // Glowing hall windows & front colonnade pillars
-    drawWarmWindow(tl.x + w * 0.22f, tl.y + h * 0.48f, w * 0.10f, h * 0.14f, alpha)
-    drawWarmWindow(tl.x + w * 0.68f, tl.y + h * 0.48f, w * 0.10f, h * 0.14f, alpha)
-    if (level >= 2) {
-        for (px in listOf(0.35f, 0.63f)) {
-            drawRect(StoneMasonry.copy(alpha = alpha), Offset(tl.x + w * px, tl.y + h * 0.38f), Size(w * 0.045f, h * 0.46f))
-            drawRect(outline, Offset(tl.x + w * px, tl.y + h * 0.38f), Size(w * 0.045f, h * 0.46f), style = Stroke(1f))
-        }
-    }
-
-    // Side corner turrets (added at level 2, taller with golden domes at level 3+)
-    if (level >= 2) {
-        for (tx in listOf(0.06f, 0.78f)) {
-            val topY = if (level >= 3) tl.y + h * 0.06f else tl.y + h * 0.20f
-            val tw = w * 0.16f
-            val th = (tl.y + h * 0.86f) - topY
-            drawRect(wallColor, Offset(tl.x + w * tx, topY), Size(tw, th))
-            drawRect(outline, Offset(tl.x + w * tx, topY), Size(tw, th), style = Stroke(1.5f))
-            drawBattlements(tl.x + w * tx, topY, tw, h * 0.06f, wallColor, outline, 3)
-            if (level >= 3) {
-                // Conical royal spire
-                val spire = Path().apply {
-                    moveTo(tl.x + w * tx - 2f, topY)
-                    lineTo(tl.x + w * tx + tw * 0.5f, topY - h * 0.16f)
-                    lineTo(tl.x + w * tx + tw + 2f, topY)
-                    close()
-                }
-                drawPath(spire, color = teamColor.copy(alpha = alpha))
-                drawPath(spire, color = BrightGold.copy(alpha = alpha), style = Stroke(1.4f))
-            }
-        }
-    }
-
-    // Central imperial dome/spire on level 3+
-    if (level >= 3) {
-        drawCircle(RoyalGold.copy(alpha = alpha), radius = w * 0.11f, center = Offset(tl.x + w * 0.5f, tl.y + h * 0.12f))
-        drawCircle(outline, radius = w * 0.11f, center = Offset(tl.x + w * 0.5f, tl.y + h * 0.12f), style = Stroke(1.6f))
-    }
-
-    // Fluttering royal banner
-    drawBanner(tl.x + w * 0.50f, tl.y + h * 0.08f, h * 0.24f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
-    // Shield crest over gate
-    drawCircle(teamColor.copy(alpha = alpha), radius = w * 0.07f, center = Offset(tl.x + w * 0.5f, tl.y + h * 0.44f))
-    drawCircle(BrightGold.copy(alpha = alpha), radius = w * 0.07f, center = Offset(tl.x + w * 0.5f, tl.y + h * 0.44f), style = Stroke(1.4f))
+    // 5. Team royal banners & glowing crest atop keep spire
+    val topPeak = iso.project(midX, midY, baseZ + 2.28f)
+    drawBanner3D(topPeak.x, topPeak.y, iso.tilePx * 0.64f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
+    val gateLamp = iso.project(midX, y1 - 0.20f, baseZ + 0.78f)
+    drawSphere3D(gateLamp, radius = iso.tilePx * 0.11f, color = BrightGold, alpha = alpha, highlightAmount = 0.8f)
 }
 
-private fun DrawScope.drawSettlementCenter(
-    tl: Offset,
-    w: Float,
-    h: Float,
-    level: Int,
-    teamColor: Color,
-    teamBright: Color,
-    outline: Color,
-    time: Float,
-    alpha: Float
+private fun DrawScope.drawIsoSettlementCenter(
+    iso: IsoProjector,
+    x0: Float, y0: Float, x1: Float, y1: Float, baseZ: Float,
+    teamColor: Color, teamBright: Color, outline: Color, time: Float, alpha: Float
 ) {
-    val wall = (if (level >= 2) StoneMasonry else Color(0xFFBBA888)).copy(alpha = alpha)
-    val timber = RoofTimber.copy(alpha = alpha)
-    val roof = (if (level >= 3) RoofTerracotta else Color(0xFF7D5030)).copy(alpha = alpha)
+    // Timber & earth frontier compound plinth
+    drawIsoBox3D(iso, x0 + 0.06f, y0 + 0.06f, x1 - 0.06f, y1 - 0.06f, baseZ, 0.18f, Color(0xFF8A6E4B), topColor = Color(0xFFAB8F67), outline = outline, alpha = alpha)
 
-    // Timber palisade compound border
-    drawRoundRect(Color(0xFF8C7351).copy(alpha = alpha), Offset(tl.x + w * 0.05f, tl.y + h * 0.12f), Size(w * 0.90f, h * 0.82f), CornerRadius(6f, 6f))
-    drawRoundRect(timber, Offset(tl.x + w * 0.05f, tl.y + h * 0.12f), Size(w * 0.90f, h * 0.82f), CornerRadius(6f, 6f), style = Stroke(if (level >= 2) 4f else 2.5f))
+    // Outpost hall with 3D pitched roof
+    drawIsoBox3D(iso, x0 + 0.28f, y0 + 0.28f, x1 - 0.28f, y1 - 0.28f, baseZ + 0.18f, 0.78f, Color(0xFFC4B294), outline = outline, alpha = alpha, drawShadow = false, masonryCourses = 2)
+    drawIsoRoof3D(iso, x0 + 0.28f, y0 + 0.28f, x1 - 0.28f, y1 - 0.28f, baseZ + 0.96f, 0.56f, Color(0xFF7D4E2E), outline = outline, alpha = alpha, overhang = 0.12f)
 
-    // Outpost wooden-and-stone keep
-    drawRect(wall, Offset(tl.x + w * 0.16f, tl.y + h * 0.32f), Size(w * 0.68f, h * 0.50f))
-    drawRect(outline, Offset(tl.x + w * 0.16f, tl.y + h * 0.32f), Size(w * 0.68f, h * 0.50f), style = Stroke(1.6f))
+    // Stacked supply crate outside front-left wall
+    drawIsoBox3D(iso, x0 + 0.18f, y1 - 0.42f, x0 + 0.48f, y1 - 0.12f, baseZ + 0.18f, 0.26f, Color(0xFFA6733E), outline = outline, alpha = alpha, drawShadow = false)
 
-    // Pitched frontier roof
-    val p = Path().apply {
-        moveTo(tl.x + w * 0.10f, tl.y + h * 0.36f)
-        lineTo(tl.x + w * 0.50f, tl.y + h * 0.12f)
-        lineTo(tl.x + w * 0.90f, tl.y + h * 0.36f)
-        close()
-    }
-    drawPath(p, color = roof)
-    drawPath(p, color = outline, style = Stroke(1.8f))
+    // Front angled wooden doorway
+    val midX = (x0 + x1) * 0.5f
+    drawIsoWallOpeningLeft(iso, midX - 0.20f, midX + 0.20f, y1 - 0.28f, baseZ + 0.18f, baseZ + 0.62f, Color(0xFF28190E), outline, alpha)
 
-    // Timber cross-beams
-    drawLine(timber, Offset(tl.x + w * 0.18f, tl.y + h * 0.52f), Offset(tl.x + w * 0.82f, tl.y + h * 0.52f), strokeWidth = 2.4f)
-    // Door
-    drawRoundRect(Color(0xFF3A2516).copy(alpha = alpha), Offset(tl.x + w * 0.42f, tl.y + h * 0.56f), Size(w * 0.16f, h * 0.26f), CornerRadius(5f, 5f))
-    // Watchtower on level 2+
-    if (level >= 2) {
-        drawRect(StoneMasonryDark.copy(alpha = alpha), Offset(tl.x + w * 0.72f, tl.y + h * 0.12f), Size(w * 0.19f, h * 0.70f))
-        drawRect(outline, Offset(tl.x + w * 0.72f, tl.y + h * 0.12f), Size(w * 0.19f, h * 0.70f), style = Stroke(1.4f))
-        drawBattlements(tl.x + w * 0.72f, tl.y + h * 0.12f, w * 0.19f, h * 0.07f, wall, outline, 3)
-    }
-    // Stacked supply crates outside outpost
-    drawRect(Color(0xFF9E703E).copy(alpha = alpha), Offset(tl.x + w * 0.10f, tl.y + h * 0.68f), Size(w * 0.14f, h * 0.14f))
-    drawRect(outline, Offset(tl.x + w * 0.10f, tl.y + h * 0.68f), Size(w * 0.14f, h * 0.14f), style = Stroke(1f))
-
-    // Flagpole & team banner
-    drawBanner(tl.x + w * 0.24f, tl.y + h * 0.22f, h * 0.28f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
-    // Warm beacon lantern at peak
-    drawCircle(BrightGold.copy(alpha = alpha * 0.9f), radius = w * 0.055f, center = Offset(tl.x + w * 0.5f, tl.y + h * 0.24f))
+    // Frontier banner + warm beacon
+    val p = iso.project(x0 + 0.42f, y0 + 0.42f, baseZ + 1.46f)
+    drawBanner3D(p.x, p.y, iso.tilePx * 0.58f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
+    val beacon = iso.project(midX, y1 - 0.24f, baseZ + 0.84f)
+    drawSphere3D(beacon, radius = iso.tilePx * 0.10f, color = BrightGold, alpha = alpha, highlightAmount = 0.85f)
 }
 
-private fun DrawScope.drawHouse(
-    tl: Offset,
-    w: Float,
-    h: Float,
-    level: Int,
-    teamColor: Color,
-    teamBright: Color,
-    outline: Color,
-    alpha: Float
+private fun DrawScope.drawIsoHouse(
+    iso: IsoProjector,
+    x0: Float, y0: Float, x1: Float, y1: Float, baseZ: Float,
+    teamColor: Color, outline: Color, time: Float, alpha: Float
 ) {
-    val wall = (if (level >= 2) StoneMasonry else Color(0xFFD5C7AD)).copy(alpha = alpha)
-    val roof = (if (level >= 3) RoofSlate else if (level == 2) RoofTerracotta else Color(0xFF8C5A34)).copy(alpha = alpha)
-
-    // Wall base
-    val topY = if (level >= 2) tl.y + h * 0.34f else tl.y + h * 0.42f
-    drawRect(wall, Offset(tl.x + w * 0.14f, topY), Size(w * 0.72f, (tl.y + h * 0.88f) - topY))
-    drawRect(outline, Offset(tl.x + w * 0.14f, topY), Size(w * 0.72f, (tl.y + h * 0.88f) - topY), style = Stroke(1.6f))
-
-    // Timber Tudor beams on level 2+
-    if (level >= 2) {
-        drawLine(RoofTimber.copy(alpha = alpha), Offset(tl.x + w * 0.14f, tl.y + h * 0.60f), Offset(tl.x + w * 0.86f, tl.y + h * 0.60f), strokeWidth = 2f)
-        drawLine(RoofTimber.copy(alpha = alpha), Offset(tl.x + w * 0.36f, topY), Offset(tl.x + w * 0.36f, tl.y + h * 0.88f), strokeWidth = 1.6f)
-        drawLine(RoofTimber.copy(alpha = alpha), Offset(tl.x + w * 0.64f, topY), Offset(tl.x + w * 0.64f, tl.y + h * 0.88f), strokeWidth = 1.6f)
-    }
-
-    // Pitched shingle roof
-    val rPath = Path().apply {
-        moveTo(tl.x + w * 0.06f, topY + 2f)
-        lineTo(tl.x + w * 0.50f, tl.y + h * (if (level >= 3) 0.08f else 0.15f))
-        lineTo(tl.x + w * 0.94f, topY + 2f)
-        close()
-    }
-    drawPath(rPath, color = roof)
-    drawPath(rPath, color = outline, style = Stroke(1.8f))
-
-    // Chimney on level 2+
-    if (level >= 2) {
-        drawRect(StoneMasonryDark.copy(alpha = alpha), Offset(tl.x + w * 0.68f, tl.y + h * 0.12f), Size(w * 0.12f, h * 0.22f))
-        drawRect(outline, Offset(tl.x + w * 0.68f, tl.y + h * 0.12f), Size(w * 0.12f, h * 0.22f), style = Stroke(1.2f))
-    }
-
-    // Door & glowing windows
-    drawRoundRect(Color(0xFF4A2E1A).copy(alpha = alpha), Offset(tl.x + w * 0.43f, tl.y + h * 0.64f), Size(w * 0.14f, h * 0.24f), CornerRadius(3f, 3f))
-    drawWarmWindow(tl.x + w * 0.22f, tl.y + h * 0.60f, w * 0.12f, h * 0.12f, alpha)
-    drawWarmWindow(tl.x + w * 0.66f, tl.y + h * 0.60f, w * 0.12f, h * 0.12f, alpha)
-    if (level >= 2) {
-        drawWarmWindow(tl.x + w * 0.44f, tl.y + h * 0.42f, w * 0.12f, h * 0.11f, alpha)
-    }
-    // Team pennant trim
-    drawRect(teamColor.copy(alpha = alpha), Offset(tl.x + w * 0.14f, topY), Size(w * 0.72f, h * 0.05f))
-    if (level >= 3) {
-        drawCircle(teamBright.copy(alpha = alpha), radius = w * 0.05f, center = Offset(tl.x + w * 0.50f, tl.y + h * 0.10f))
-    }
+    val px0 = x0 + 0.18f; val py0 = y0 + 0.18f; val px1 = x1 - 0.18f; val py1 = y1 - 0.18f
+    // Stone base step
+    drawIsoBox3D(iso, px0 - 0.04f, py0 - 0.04f, px1 + 0.04f, py1 + 0.04f, baseZ, 0.14f, StoneMasonryDark, outline = outline, alpha = alpha)
+    // Stucco Tudor cottage walls
+    drawIsoBox3D(iso, px0, py0, px1, py1, baseZ + 0.14f, 0.64f, Color(0xFFDDD0B4), outline = outline, alpha = alpha, drawShadow = false)
+    // Team stripe trim near roof eave
+    val tl = iso.project(px0, py1, baseZ + 0.76f)
+    val tr = iso.project(px1, py1, baseZ + 0.76f)
+    drawLine(teamColor.copy(alpha = alpha), tl, tr, strokeWidth = 3.2f)
+    // Deep pitched 3D terracotta roof
+    drawIsoRoof3D(iso, px0, py0, px1, py1, baseZ + 0.78f, 0.56f, Color(0xFF9C5834), outline = outline, alpha = alpha, overhang = 0.12f)
+    // Brick chimney + gentle smoke puff
+    drawIsoBox3D(iso, px1 - 0.42f, py0 + 0.12f, px1 - 0.14f, py0 + 0.40f, baseZ + 1.04f, 0.48f, Color(0xFF8C5346), outline = outline, alpha = alpha, drawShadow = false)
+    val smokeOrigin = iso.project(px1 - 0.28f, py0 + 0.26f, baseZ + 1.62f)
+    val drift = sin(time * 2.2f + x0) * 3f
+    drawCircle(Color(0x48EAE6DC).copy(alpha = alpha * 0.55f), radius = iso.tilePx * 0.12f, center = Offset(smokeOrigin.x + drift, smokeOrigin.y))
+    // Perspective-skewed door & warm windows
+    val midX = (px0 + px1) * 0.5f; val midY = (py0 + py1) * 0.5f
+    drawIsoWallOpeningLeft(iso, midX - 0.15f, midX + 0.15f, py1, baseZ + 0.14f, baseZ + 0.52f, Color(0xFF3E2414), outline, alpha)
+    drawIsoWallOpeningRight(iso, px1, midY - 0.16f, midY + 0.16f, baseZ + 0.36f, baseZ + 0.62f, Color(0xFFFFD56B), outline, alpha)
 }
 
-private fun DrawScope.drawStorage(
-    tl: Offset,
-    w: Float,
-    h: Float,
-    level: Int,
-    teamColor: Color,
-    teamBright: Color,
-    outline: Color,
-    alpha: Float
+private fun DrawScope.drawIsoStorage(
+    iso: IsoProjector,
+    x0: Float, y0: Float, x1: Float, y1: Float, baseZ: Float,
+    teamColor: Color, outline: Color, alpha: Float
 ) {
-    val wall = (if (level >= 3) StoneMasonry else Color(0xFFA88960)).copy(alpha = alpha)
-    val roof = (if (level >= 3) RoofSlate else RoofTimber).copy(alpha = alpha)
-
-    // Stone foundation
-    drawRect(StoneMasonryDark.copy(alpha = alpha), Offset(tl.x + w * 0.06f, tl.y + h * 0.66f), Size(w * 0.88f, h * 0.26f))
-    // Main granary/warehouse hall
-    drawRect(wall, Offset(tl.x + w * 0.10f, tl.y + h * 0.30f), Size(w * 0.80f, h * 0.56f))
-    drawRect(outline, Offset(tl.x + w * 0.10f, tl.y + h * 0.30f), Size(w * 0.80f, h * 0.56f), style = Stroke(1.8f))
-
-    // Sloped warehouse roof
-    val p = Path().apply {
-        moveTo(tl.x + w * 0.04f, tl.y + h * 0.34f)
-        lineTo(tl.x + w * 0.24f, tl.y + h * 0.14f)
-        lineTo(tl.x + w * 0.76f, tl.y + h * 0.14f)
-        lineTo(tl.x + w * 0.96f, tl.y + h * 0.34f)
-        close()
-    }
-    drawPath(p, color = roof)
-    drawPath(p, color = outline, style = Stroke(1.8f))
-
-    // Heavy double cargo doors
-    drawRect(Color(0xFF432A18).copy(alpha = alpha), Offset(tl.x + w * 0.34f, tl.y + h * 0.52f), Size(w * 0.32f, h * 0.34f))
-    drawLine(outline, Offset(tl.x + w * 0.50f, tl.y + h * 0.52f), Offset(tl.x + w * 0.50f, tl.y + h * 0.86f), strokeWidth = 1.6f)
-
-    // Visible resource crates, barrels, and grain sacks outside
-    drawRect(Color(0xFFB5803F).copy(alpha = alpha), Offset(tl.x + w * 0.12f, tl.y + h * 0.68f), Size(w * 0.16f, h * 0.16f))
-    drawRect(outline, Offset(tl.x + w * 0.12f, tl.y + h * 0.68f), Size(w * 0.16f, h * 0.16f), style = Stroke(1f))
-    drawCircle(RoyalGold.copy(alpha = alpha), radius = w * 0.08f, center = Offset(tl.x + w * 0.80f, tl.y + h * 0.76f))
-    drawCircle(outline, radius = w * 0.08f, center = Offset(tl.x + w * 0.80f, tl.y + h * 0.76f), style = Stroke(1f))
-
-    // Extra side silo on level 2+
-    if (level >= 2) {
-        drawRoundRect(StoneMasonry.copy(alpha = alpha), Offset(tl.x + w * 0.78f, tl.y + h * 0.22f), Size(w * 0.18f, h * 0.62f), CornerRadius(6f, 6f))
-        drawRoundRect(outline, Offset(tl.x + w * 0.78f, tl.y + h * 0.22f), Size(w * 0.18f, h * 0.62f), CornerRadius(6f, 6f), style = Stroke(1.3f))
-    }
-    if (level >= 4) {
-        drawCircle(RoyalGold.copy(alpha = alpha), radius = w * 0.09f, center = Offset(tl.x + w * 0.50f, tl.y + h * 0.16f))
-    }
+    drawIsoBox3D(iso, x0 + 0.08f, y0 + 0.08f, x1 - 0.08f, y1 - 0.08f, baseZ, 0.14f, StoneMasonryDark, outline = outline, alpha = alpha)
+    drawIsoBox3D(iso, x0 + 0.16f, y0 + 0.16f, x1 - 0.16f, y1 - 0.16f, baseZ + 0.14f, 0.68f, Color(0xFFB39063), outline = outline, alpha = alpha, drawShadow = false, masonryCourses = 2)
+    drawIsoRoof3D(iso, x0 + 0.16f, y0 + 0.16f, x1 - 0.16f, y1 - 0.16f, baseZ + 0.82f, 0.54f, RoofTimber, outline = outline, alpha = alpha, overhang = 0.12f, ridgeAlongX = false)
+    val midX = (x0 + x1) * 0.5f
+    drawIsoWallOpeningLeft(iso, midX - 0.24f, midX + 0.24f, y1 - 0.16f, baseZ + 0.14f, baseZ + 0.60f, Color(0xFF3A2313), outline, alpha)
     // Team stripe awning
-    drawRect(teamColor.copy(alpha = alpha), Offset(tl.x + w * 0.10f, tl.y + h * 0.34f), Size(w * 0.80f, h * 0.08f))
-    drawLine(teamBright.copy(alpha = alpha), Offset(tl.x + w * 0.10f, tl.y + h * 0.42f), Offset(tl.x + w * 0.90f, tl.y + h * 0.42f), strokeWidth = 1.4f)
+    drawLine(teamColor.copy(alpha = alpha), iso.project(x0 + 0.16f, y1 - 0.16f, baseZ + 0.78f), iso.project(x1 - 0.16f, y1 - 0.16f, baseZ + 0.78f), strokeWidth = 3.5f)
+    // Stacked cargo crate outside
+    drawIsoBox3D(iso, x0 + 0.12f, y1 - 0.42f, x0 + 0.44f, y1 - 0.10f, baseZ + 0.14f, 0.26f, Color(0xFFBA8440), outline = outline, alpha = alpha, drawShadow = false)
 }
 
-private fun DrawScope.drawMarket(
-    tl: Offset,
-    w: Float,
-    h: Float,
-    level: Int,
-    teamColor: Color,
-    teamBright: Color,
-    outline: Color,
-    time: Float,
-    alpha: Float
+private fun DrawScope.drawIsoMarket(
+    iso: IsoProjector,
+    x0: Float, y0: Float, x1: Float, y1: Float, baseZ: Float,
+    teamColor: Color, outline: Color, time: Float, alpha: Float
 ) {
-    // Cobblestone bazaar square
-    drawRoundRect(Color(0xFFC5B9A0).copy(alpha = alpha), Offset(tl.x + w * 0.04f, tl.y + h * 0.08f), Size(w * 0.92f, h * 0.86f), CornerRadius(6f, 6f))
-    drawRoundRect(outline, Offset(tl.x + w * 0.04f, tl.y + h * 0.08f), Size(w * 0.92f, h * 0.86f), CornerRadius(6f, 6f), style = Stroke(1.5f))
+    // Raised cobblestone bazaar plaza
+    drawIsoBox3D(iso, x0 + 0.06f, y0 + 0.06f, x1 - 0.06f, y1 - 0.06f, baseZ, 0.16f, Color(0xFFADA087), topColor = Color(0xFFD1C5AC), outline = outline, alpha = alpha)
+    val midX = (x0 + x1) * 0.5f; val midY = (y0 + y1) * 0.5f
 
-    // Four striped market stall awnings (classic Empire Earth bazaar look)
-    val awningColors = listOf(teamColor, RoofTerracotta, RoyalGold, EmeraldPeace)
+    // Four 3D colorful striped bazaar stalls
+    val colors = listOf(teamColor, RoofTerracotta, RoyalGold, EmeraldPeace)
     val stalls = listOf(
-        Offset(0.08f, 0.16f),
-        Offset(0.54f, 0.16f),
-        Offset(0.08f, 0.54f),
-        Offset(0.54f, 0.54f)
+        Triple(x0 + 0.18f, y0 + 0.18f, 0.62f),
+        Triple(midX + 0.10f, y0 + 0.18f, 0.62f),
+        Triple(x0 + 0.18f, midY + 0.10f, 0.62f),
+        Triple(midX + 0.10f, midY + 0.10f, 0.62f)
     )
-    stalls.forEachIndexed { i, rel ->
-        val sx = tl.x + w * rel.x
-        val sy = tl.y + h * rel.y
-        val sw = w * 0.38f
-        val sh = h * 0.30f
-        drawRect(awningColors[i % awningColors.size].copy(alpha = alpha), Offset(sx, sy), Size(sw, sh))
-        // Awning stripes
-        drawLine(Color.White.copy(alpha = 0.45f * alpha), Offset(sx + sw * 0.33f, sy), Offset(sx + sw * 0.33f, sy + sh), strokeWidth = 3f)
-        drawLine(Color.White.copy(alpha = 0.45f * alpha), Offset(sx + sw * 0.66f, sy), Offset(sx + sw * 0.66f, sy + sh), strokeWidth = 3f)
-        drawRect(outline, Offset(sx, sy), Size(sw, sh), style = Stroke(1.4f))
-        // Wooden counter below awning
-        drawRect(Color(0xFF6B4728).copy(alpha = alpha), Offset(sx + 2f, sy + sh), Size(sw - 4f, sh * 0.28f))
+    stalls.forEachIndexed { idx, (sx, sy, sw) ->
+        drawIsoBox3D(iso, sx, sy, sx + sw, sy + sw, baseZ + 0.16f, 0.22f, Color(0xFF7D532B), outline = outline, alpha = alpha, drawShadow = false)
+        drawIsoRoof3D(iso, sx, sy, sx + sw, sy + sw, baseZ + 0.38f, 0.32f, colors[idx], outline = outline, alpha = alpha, overhang = 0.06f, pyramid = true)
     }
 
-    // Central golden trade fountain / coin emblem on level 2+
-    drawCircle(if (level >= 2) BrightGold.copy(alpha = alpha) else BronzeBevel.copy(alpha = alpha), radius = w * 0.12f, center = Offset(tl.x + w * 0.50f, tl.y + h * 0.50f))
-    drawCircle(outline, radius = w * 0.12f, center = Offset(tl.x + w * 0.50f, tl.y + h * 0.50f), style = Stroke(1.5f))
-    if (level >= 3) {
-        drawBanner(tl.x + w * 0.50f, tl.y + h * 0.46f, h * 0.22f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
-    }
+    // Central circular 3D stone fountain with gleaming water
+    val fc = iso.project(midX, midY, baseZ + 0.18f)
+    drawCylinder3D(fc.x, fc.y, iso.tilePx * 0.28f, iso.tilePx * 0.28f, iso.tilePx * 0.22f, bodyColor = StoneMasonry, capColor = Color(0xFF42A5C5), alpha = alpha)
+    val pulse = 0.72f + sin(time * 4f) * 0.28f
+    drawSphere3D(Offset(fc.x, fc.y - iso.tilePx * 0.26f), radius = iso.tilePx * 0.09f, color = BrightGold, alpha = alpha * pulse, highlightAmount = 0.8f)
 }
 
-private fun DrawScope.drawFarm(
-    tl: Offset,
-    w: Float,
-    h: Float,
-    level: Int,
-    stage: CropStage,
-    outline: Color,
-    time: Float,
-    alpha: Float
+private fun DrawScope.drawIsoFarm(
+    iso: IsoProjector,
+    x0: Float, y0: Float, x1: Float, y1: Float, baseZ: Float,
+    stage: CropStage, time: Float, alpha: Float
 ) {
-    // Rich tilled soil plot
     val soilColor = when (stage) {
         CropStage.EMPTY -> Color(0xFF7D623C)
         CropStage.PLANTING -> Color(0xFF6E532F)
         CropStage.GROWING_1 -> Color(0xFF6A5630)
         CropStage.GROWING_2 -> Color(0xFF64512D)
         CropStage.READY_TO_HARVEST -> Color(0xFF8C7233)
-    }.copy(alpha = alpha)
+    }
+    drawIsoBox3D(iso, x0 + 0.06f, y0 + 0.06f, x1 - 0.06f, y1 - 0.06f, baseZ, 0.08f, Color(0xFF5D4629), topColor = soilColor, outline = Color(0xFF3F2B16), alpha = alpha, drawShadow = false)
 
-    drawRoundRect(soilColor, Offset(tl.x + 3f, tl.y + 3f), Size(w - 6f, h - 6f), CornerRadius(5f, 5f))
-
-    // Split-rail wooden fence around farm
-    val fenceColor = Color(0xFF5D3E22).copy(alpha = alpha)
-    drawRoundRect(fenceColor, Offset(tl.x + 3f, tl.y + 3f), Size(w - 6f, h - 6f), CornerRadius(5f, 5f), style = Stroke(if (level >= 2) 3.2f else 2.2f))
-
-    // Furrows and staged crops
-    val cropSway = sin(time * 2.2f + tl.x * 0.05f) * 1.5f
-    val rowCount = 4 + (level - 1).coerceAtMost(2)
-    val rowSpacing = (h - 14f) / rowCount
+    // Raised 3D crop rows aligned to isometric diamond plane
+    val sway = sin(time * 2.3f + x0) * 1.5f
+    val rowCount = 4
     for (r in 0 until rowCount) {
-        val ry = tl.y + 8f + r * rowSpacing
-        drawLine(Color(0x553B2814), Offset(tl.x + 8f, ry + 4f), Offset(tl.x + w - 8f, ry + 4f), strokeWidth = 2f)
+        val ry = y0 + 0.28f + r * ((y1 - y0 - 0.56f) / (rowCount - 1).coerceAtLeast(1))
+        val p0 = iso.project(x0 + 0.20f, ry, baseZ + 0.12f)
+        val p1 = iso.project(x1 - 0.20f, ry, baseZ + 0.12f)
         when (stage) {
-            CropStage.PLANTING -> {
-                for (c in 0..4) {
-                    val cx = tl.x + 11f + c * ((w - 22f) / 4f)
-                    drawCircle(Color(0xFF7CB342).copy(alpha = alpha), radius = 2.6f, center = Offset(cx, ry + 2f))
-                }
-            }
-            CropStage.GROWING_1 -> {
-                drawLine(Color(0xFF8BC34A).copy(alpha = alpha), Offset(tl.x + 9f, ry + cropSway * 0.3f), Offset(tl.x + w - 9f, ry + cropSway * 0.3f), strokeWidth = 3.5f)
-            }
-            CropStage.GROWING_2 -> {
-                drawLine(Color(0xFF66BB6A).copy(alpha = alpha), Offset(tl.x + 9f, ry + cropSway * 0.6f), Offset(tl.x + w - 9f, ry + cropSway * 0.6f), strokeWidth = 5.5f)
-            }
-            CropStage.READY_TO_HARVEST -> {
-                drawLine(BrightGold.copy(alpha = alpha), Offset(tl.x + 9f, ry + cropSway), Offset(tl.x + w - 9f, ry + cropSway), strokeWidth = 7f)
-                drawLine(Color(0xFFE0B44C).copy(alpha = alpha), Offset(tl.x + 9f, ry + 2f), Offset(tl.x + w - 9f, ry + 2f), strokeWidth = 2f)
-            }
+            CropStage.PLANTING -> drawLine(Color(0xFF7CB342).copy(alpha = alpha), p0, p1, strokeWidth = 2.8f)
+            CropStage.GROWING_1 -> drawLine(Color(0xFF8BC34A).copy(alpha = alpha), p0, p1, strokeWidth = 4.2f)
+            CropStage.GROWING_2 -> drawLine(Color(0xFF55AA48).copy(alpha = alpha), Offset(p0.x + sway * 0.4f, p0.y - 2f), Offset(p1.x + sway * 0.4f, p1.y - 2f), strokeWidth = 6.0f)
+            CropStage.READY_TO_HARVEST -> drawLine(BrightGold.copy(alpha = alpha), Offset(p0.x + sway, p0.y - 3f), Offset(p1.x + sway, p1.y - 3f), strokeWidth = 7.0f)
             CropStage.EMPTY -> Unit
         }
     }
-
-    // Small wooden toolshed/windmill corner for level 2+
-    if (level >= 2) {
-        drawRect(RoofTimber.copy(alpha = alpha), Offset(tl.x + w * 0.72f, tl.y + h * 0.08f), Size(w * 0.22f, h * 0.22f))
-        drawRect(outline, Offset(tl.x + w * 0.72f, tl.y + h * 0.08f), Size(w * 0.22f, h * 0.22f), style = Stroke(1.2f))
-        if (level >= 3) {
-            drawLine(Color.White.copy(alpha = alpha), Offset(tl.x + w * 0.72f, tl.y + h * 0.06f), Offset(tl.x + w * 0.94f, tl.y + h * 0.28f), strokeWidth = 2.2f)
-            drawLine(Color.White.copy(alpha = alpha), Offset(tl.x + w * 0.94f, tl.y + h * 0.06f), Offset(tl.x + w * 0.72f, tl.y + h * 0.28f), strokeWidth = 2.2f)
-        }
-    }
 }
 
-private fun DrawScope.drawBarracks(
-    tl: Offset,
-    w: Float,
-    h: Float,
-    level: Int,
-    teamColor: Color,
-    teamBright: Color,
-    outline: Color,
-    time: Float,
-    alpha: Float
+private fun DrawScope.drawIsoBarracks(
+    iso: IsoProjector,
+    x0: Float, y0: Float, x1: Float, y1: Float, baseZ: Float,
+    teamColor: Color, teamBright: Color, outline: Color, time: Float, alpha: Float
 ) {
-    val wall = (if (level >= 2) StoneMasonry else Color(0xFF9F9686)).copy(alpha = alpha)
-    val wallDark = StoneMasonryDark.copy(alpha = alpha)
-    val roof = (if (level >= 3) RoofSlate else RoofTerracotta).copy(alpha = alpha)
+    drawIsoBox3D(iso, x0 + 0.06f, y0 + 0.06f, x1 - 0.06f, y1 - 0.06f, baseZ, 0.16f, Color(0xFF7D7059), outline = outline, alpha = alpha)
+    drawIsoBox3D(iso, x0 + 0.18f, y0 + 0.18f, x1 - 0.18f, y1 - 0.18f, baseZ + 0.16f, 0.84f, Color(0xFFA9A08F), outline = outline, alpha = alpha, drawShadow = false, masonryCourses = 3)
+    drawIsoRoof3D(iso, x0 + 0.30f, y0 + 0.30f, x1 - 0.30f, y1 - 0.30f, baseZ + 1.00f, 0.48f, RoofTerracotta, outline = outline, alpha = alpha, overhang = 0.08f)
 
-    // Fortified training courtyard
-    drawRect(Color(0xFF8E7E63).copy(alpha = alpha), Offset(tl.x + w * 0.05f, tl.y + h * 0.12f), Size(w * 0.90f, h * 0.80f))
-    // Main heavy stone garrison block
-    drawRect(
-        brush = Brush.verticalGradient(listOf(wall, wallDark), tl.y + h * 0.24f, tl.y + h * 0.80f),
-        topLeft = Offset(tl.x + w * 0.10f, tl.y + h * 0.24f),
-        size = Size(w * 0.80f, h * 0.56f)
-    )
-    drawRect(outline, Offset(tl.x + w * 0.10f, tl.y + h * 0.24f), Size(w * 0.80f, h * 0.56f), style = Stroke(2f))
-
-    // Crenellations / battlements across top wall
-    drawBattlements(tl.x + w * 0.10f, tl.y + h * 0.24f, w * 0.80f, h * 0.08f, wall, outline, 5)
-
-    // Rear sloped armory roof
-    val armoryRoof = Path().apply {
-        moveTo(tl.x + w * 0.14f, tl.y + h * 0.24f)
-        lineTo(tl.x + w * 0.50f, tl.y + h * 0.08f)
-        lineTo(tl.x + w * 0.86f, tl.y + h * 0.24f)
-        close()
+    // 3D crenellated merlon blocks on front corners
+    val merlonPositions = listOf(x0 + 0.18f to y1 - 0.36f, x1 - 0.36f to y1 - 0.36f, x1 - 0.36f to y0 + 0.18f)
+    merlonPositions.forEach { (mx, my) ->
+        drawIsoBox3D(iso, mx, my, mx + 0.18f, my + 0.18f, baseZ + 1.00f, 0.22f, Color(0xFFB5AC9B), outline = outline, alpha = alpha, drawShadow = false)
     }
-    drawPath(armoryRoof, color = roof)
-    drawPath(armoryRoof, color = outline, style = Stroke(1.6f))
 
     // Iron-barred garrison gate
-    drawRoundRect(Color(0xFF2B1D14).copy(alpha = alpha), Offset(tl.x + w * 0.36f, tl.y + h * 0.50f), Size(w * 0.28f, h * 0.30f), CornerRadius(6f, 6f))
-    drawLine(Color(0xFFB0BEC5).copy(alpha = alpha), Offset(tl.x + w * 0.45f, tl.y + h * 0.52f), Offset(tl.x + w * 0.45f, tl.y + h * 0.79f), strokeWidth = 1.6f)
-    drawLine(Color(0xFFB0BEC5).copy(alpha = alpha), Offset(tl.x + w * 0.55f, tl.y + h * 0.52f), Offset(tl.x + w * 0.55f, tl.y + h * 0.79f), strokeWidth = 1.6f)
-
-    // Crossed swords emblem above gate
-    drawLine(Color(0xFFECEFF1).copy(alpha = alpha), Offset(tl.x + w * 0.40f, tl.y + h * 0.32f), Offset(tl.x + w * 0.60f, tl.y + h * 0.46f), strokeWidth = 2.6f)
-    drawLine(Color(0xFFECEFF1).copy(alpha = alpha), Offset(tl.x + w * 0.60f, tl.y + h * 0.32f), Offset(tl.x + w * 0.40f, tl.y + h * 0.46f), strokeWidth = 2.6f)
-
-    // Corner bastions on level 2+
-    if (level >= 2) {
-        for (bx in listOf(0.05f, 0.79f)) {
-            drawRect(wallDark, Offset(tl.x + w * bx, tl.y + h * 0.16f), Size(w * 0.16f, h * 0.68f))
-            drawRect(outline, Offset(tl.x + w * bx, tl.y + h * 0.16f), Size(w * 0.16f, h * 0.68f), style = Stroke(1.4f))
-            drawBattlements(tl.x + w * bx, tl.y + h * 0.16f, w * 0.16f, h * 0.06f, wall, outline, 2)
-        }
-    }
-    // Banners flanking entrance
-    drawBanner(tl.x + w * 0.22f, tl.y + h * 0.28f, h * 0.22f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
-    if (level >= 3) {
-        drawBanner(tl.x + w * 0.78f, tl.y + h * 0.28f, h * 0.22f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time + 1.2f, outline)
-    }
+    val midX = (x0 + x1) * 0.5f
+    drawIsoWallOpeningLeft(iso, midX - 0.28f, midX + 0.28f, y1 - 0.18f, baseZ + 0.16f, baseZ + 0.68f, Color(0xFF1A120D), Color(0xFFCFD8DC), alpha)
+    val flagPt = iso.project(x0 + 0.36f, y0 + 0.36f, baseZ + 1.48f)
+    drawBanner3D(flagPt.x, flagPt.y, iso.tilePx * 0.58f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
 }
 
-private fun DrawScope.drawWatchTower(
-    tl: Offset,
-    w: Float,
-    h: Float,
-    level: Int,
-    teamColor: Color,
-    teamBright: Color,
-    outline: Color,
-    time: Float,
-    alpha: Float
+private fun DrawScope.drawIsoWatchTower(
+    iso: IsoProjector,
+    x0: Float, y0: Float, x1: Float, y1: Float, baseZ: Float,
+    teamColor: Color, teamBright: Color, outline: Color, time: Float, alpha: Float
 ) {
-    val wall = (if (level >= 2) StoneMasonry else Color(0xFFA79C87)).copy(alpha = alpha)
-    val wallDark = StoneMasonryDark.copy(alpha = alpha)
-    val heightBoost = (level - 1) * h * 0.08f
+    val midX = (x0 + x1) * 0.5f; val midY = (y0 + y1) * 0.5f
+    val basePt = iso.project(midX, midY, baseZ)
 
-    // Stone tower shaft tapering slightly upward
-    val shaft = Path().apply {
-        moveTo(tl.x + w * 0.18f, tl.y + h * 0.90f)
-        lineTo(tl.x + w * 0.26f, tl.y + h * 0.28f - heightBoost)
-        lineTo(tl.x + w * 0.74f, tl.y + h * 0.28f - heightBoost)
-        lineTo(tl.x + w * 0.82f, tl.y + h * 0.90f)
-        close()
-    }
-    drawPath(shaft, brush = Brush.horizontalGradient(listOf(wall, wallDark), tl.x + w * 0.2f, tl.x + w * 0.8f))
-    drawPath(shaft, color = outline, style = Stroke(1.8f))
-
-    // Arrow slit windows
-    drawRect(Color(0xFF1F1711).copy(alpha = alpha), Offset(tl.x + w * 0.47f, tl.y + h * 0.46f - heightBoost * 0.4f), Size(w * 0.06f, h * 0.20f))
-
-    // Overhanging wooden/stone turret crown
-    val crownY = tl.y + h * 0.16f - heightBoost
-    drawRect(if (level >= 2) wall else RoofTimber.copy(alpha = alpha), Offset(tl.x + w * 0.14f, crownY), Size(w * 0.72f, h * 0.18f))
-    drawRect(outline, Offset(tl.x + w * 0.14f, crownY), Size(w * 0.72f, h * 0.18f), style = Stroke(1.6f))
-    drawBattlements(tl.x + w * 0.14f, crownY, w * 0.72f, h * 0.08f, wall, outline, 4)
-
-    // Conical roof on level 3+
-    if (level >= 3) {
-        val spire = Path().apply {
-            moveTo(tl.x + w * 0.12f, crownY - h * 0.04f)
-            lineTo(tl.x + w * 0.50f, crownY - h * 0.28f)
-            lineTo(tl.x + w * 0.88f, crownY - h * 0.04f)
-            close()
-        }
-        drawPath(spire, color = teamColor.copy(alpha = alpha))
-        drawPath(spire, color = BrightGold.copy(alpha = alpha), style = Stroke(1.5f))
-    }
-
-    // Team banner at top
-    drawBanner(tl.x + w * 0.50f, crownY - (if (level >= 3) h * 0.24f else h * 0.04f), h * 0.22f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
+    // Tall soaring 3D stone tower cylinder
+    drawCylinder3D(basePt.x, basePt.y + 3f, iso.tilePx * 0.44f, iso.tilePx * 0.34f, iso.tilePx * 1.42f, bodyColor = Color(0xFFB3A792), capColor = Color(0xFF9E927E), alpha = alpha)
+    val crownY = basePt.y + 3f - iso.tilePx * 1.38f
+    drawOval(Color(0x55090A12).copy(alpha = alpha), Offset(basePt.x - iso.tilePx * 0.42f, crownY - iso.tilePx * 0.12f), Size(iso.tilePx * 0.84f, iso.tilePx * 0.28f))
+    // Overhanging timber/stone watch crown
+    drawCylinder3D(basePt.x, crownY, iso.tilePx * 0.46f, iso.tilePx * 0.48f, iso.tilePx * 0.34f, bodyColor = RoofTimber, capColor = Color(0xFFA09582), drawShadow = false, alpha = alpha)
+    // Dark arrow slit
+    drawRoundRect(Color(0xFF14100C).copy(alpha = alpha), Offset(basePt.x - 3f, basePt.y - iso.tilePx * 0.88f), Size(6f, iso.tilePx * 0.28f), CornerRadius(2f, 2f))
+    // Watch brazier + banner
+    val flicker = 0.78f + sin(time * 7.2f + x0) * 0.22f
+    drawCircle(Brush.radialGradient(listOf(Color(0xCCFF8F00).copy(alpha = flicker * alpha), Color.Transparent), Offset(basePt.x + 6f, crownY - iso.tilePx * 0.34f), iso.tilePx * 0.32f), radius = iso.tilePx * 0.32f, center = Offset(basePt.x + 6f, crownY - iso.tilePx * 0.34f))
+    drawSphere3D(Offset(basePt.x + 6f, crownY - iso.tilePx * 0.34f), radius = iso.tilePx * 0.09f, color = BrightGold, alpha = alpha, highlightAmount = 0.85f)
+    drawBanner3D(basePt.x - 6f, crownY - iso.tilePx * 0.36f, iso.tilePx * 0.56f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
 }
 
-private fun DrawScope.drawRocNest(
-    tl: Offset,
-    w: Float,
-    h: Float,
-    level: Int,
-    teamColor: Color,
-    teamBright: Color,
-    outline: Color,
-    time: Float,
-    alpha: Float
+private fun DrawScope.drawIsoWall(
+    iso: IsoProjector,
+    x0: Float, y0: Float, x1: Float, y1: Float, baseZ: Float,
+    teamColor: Color, outline: Color, alpha: Float
 ) {
-    val cx = tl.x + w * 0.5f
-    val cy = tl.y + h * 0.5f
-    val r = w * 0.45f
-
-    // Stone mountain-top landing ring
-    drawCircle(StoneMasonryDark.copy(alpha = alpha), radius = r, center = Offset(cx, cy))
-    drawCircle(outline, radius = r, center = Offset(cx, cy), style = Stroke(2f))
-    // Woven golden twig nest ring
-    drawCircle(Color(0xFF7D5324).copy(alpha = alpha), radius = r * 0.84f, center = Offset(cx, cy))
-    drawCircle(BronzeBevel.copy(alpha = alpha), radius = r * 0.84f, center = Offset(cx, cy), style = Stroke(if (level >= 2) 5f else 3f))
-    // Inner glowing royal perch pad
-    drawCircle(
-        brush = Brush.radialGradient(listOf(BrightGold.copy(alpha = 0.85f * alpha), Color(0xFF473316).copy(alpha = alpha))),
-        radius = r * 0.52f,
-        center = Offset(cx, cy)
-    )
-    // Wing emblem carved in center
-    val pulse = sin(time * 3f) * 2f
-    drawLine(teamBright.copy(alpha = alpha), Offset(cx - r * 0.34f, cy - pulse), Offset(cx, cy + r * 0.14f), strokeWidth = 3f)
-    drawLine(teamBright.copy(alpha = alpha), Offset(cx + r * 0.34f, cy - pulse), Offset(cx, cy + r * 0.14f), strokeWidth = 3f)
-    // Four golden corner braziers on level 2+
-    if (level >= 2) {
-        val offsets = listOf(-0.68f to -0.68f, 0.68f to -0.68f, -0.68f to 0.68f, 0.68f to 0.68f)
-        offsets.forEach { (ox, oy) ->
-            val p = Offset(cx + r * ox, cy + r * oy)
-            drawCircle(teamColor.copy(alpha = alpha), radius = w * 0.06f, center = p)
-            drawCircle(BrightGold.copy(alpha = alpha), radius = w * 0.03f, center = p)
-        }
+    drawIsoBox3D(iso, x0 + 0.04f, y0 + 0.04f, x1 - 0.04f, y1 - 0.04f, baseZ, 0.72f, Color(0xFFADA18A), outline = outline, alpha = alpha, masonryCourses = 3)
+    // Corner crenellated stone merlons
+    val merlons = listOf(x0 + 0.06f to y1 - 0.30f, x1 - 0.30f to y1 - 0.30f, x1 - 0.30f to y0 + 0.06f)
+    merlons.forEach { (mx, my) ->
+        drawIsoBox3D(iso, mx, my, mx + 0.22f, my + 0.22f, baseZ + 0.72f, 0.20f, Color(0xFFBDB19A), outline = outline, alpha = alpha, drawShadow = false)
     }
+    drawLine(teamColor.copy(alpha = alpha), iso.project(x0 + 0.04f, y1 - 0.04f, baseZ + 0.56f), iso.project(x1 - 0.04f, y1 - 0.04f, baseZ + 0.56f), strokeWidth = 3.2f)
 }
 
-private fun DrawScope.drawWall(
-    tl: Offset,
-    w: Float,
-    h: Float,
-    level: Int,
-    teamColor: Color,
-    teamBright: Color,
-    outline: Color,
-    alpha: Float
+private fun DrawScope.drawIsoGate(
+    iso: IsoProjector,
+    x0: Float, y0: Float, x1: Float, y1: Float, baseZ: Float,
+    teamColor: Color, teamBright: Color, outline: Color, time: Float, alpha: Float
 ) {
-    val bodyColor = (if (level >= 3) Color(0xFF8E8D8A) else if (level >= 2) StoneMasonry else Color(0xFFA0957E)).copy(alpha = alpha)
-    val baseColor = StoneMasonryDark.copy(alpha = alpha)
-
-    // Heavy stone base plinth
-    drawRect(baseColor, Offset(tl.x + w * 0.02f, tl.y + h * 0.62f), Size(w * 0.96f, h * 0.34f))
-    // Main masonry wall block
-    drawRect(bodyColor, Offset(tl.x + w * 0.04f, tl.y + h * 0.16f), Size(w * 0.92f, h * 0.66f))
-    drawRect(outline, Offset(tl.x + w * 0.04f, tl.y + h * 0.16f), Size(w * 0.92f, h * 0.66f), style = Stroke(1.8f))
-
-    // Mortar lines / stone courses
-    drawLine(outline.copy(alpha = 0.45f), Offset(tl.x + w * 0.06f, tl.y + h * 0.42f), Offset(tl.x + w * 0.94f, tl.y + h * 0.42f), strokeWidth = 1.2f)
-    drawLine(outline.copy(alpha = 0.45f), Offset(tl.x + w * 0.50f, tl.y + h * 0.18f), Offset(tl.x + w * 0.50f, tl.y + h * 0.42f), strokeWidth = 1.2f)
-    drawLine(outline.copy(alpha = 0.45f), Offset(tl.x + w * 0.28f, tl.y + h * 0.42f), Offset(tl.x + w * 0.28f, tl.y + h * 0.72f), strokeWidth = 1.2f)
-    drawLine(outline.copy(alpha = 0.45f), Offset(tl.x + w * 0.74f, tl.y + h * 0.42f), Offset(tl.x + w * 0.74f, tl.y + h * 0.72f), strokeWidth = 1.2f)
-
-    // Battlements / crenellations
-    drawBattlements(tl.x + w * 0.04f, tl.y + h * 0.18f, w * 0.92f, h * 0.16f, bodyColor, outline, if (level >= 2) 3 else 2)
-
-    // Iron reinforcement band on level 3
-    if (level >= 3) {
-        drawRect(Color(0xFF455A64).copy(alpha = alpha), Offset(tl.x + w * 0.04f, tl.y + h * 0.58f), Size(w * 0.92f, h * 0.09f))
-    }
-    // Team color trim stripe
-    drawRect(teamColor.copy(alpha = alpha), Offset(tl.x + w * 0.06f, tl.y + h * 0.28f), Size(w * 0.88f, h * 0.08f))
-    drawLine(teamBright.copy(alpha = alpha), Offset(tl.x + w * 0.06f, tl.y + h * 0.36f), Offset(tl.x + w * 0.94f, tl.y + h * 0.36f), strokeWidth = 1.1f)
+    // Left and right flanking tall gatehouse bastions
+    drawIsoBox3D(iso, x0 + 0.04f, y1 - 0.42f, x0 + 0.44f, y1 - 0.04f, baseZ, 1.15f, StoneMasonry, outline = outline, alpha = alpha, masonryCourses = 3)
+    drawIsoBox3D(iso, x1 - 0.44f, y0 + 0.04f, x1 - 0.04f, y0 + 0.44f, baseZ, 1.15f, StoneMasonry, outline = outline, alpha = alpha, masonryCourses = 3)
+    // Connecting overhead stone gate arch bridge
+    drawIsoBox3D(iso, x0 + 0.14f, y0 + 0.14f, x1 - 0.14f, y1 - 0.14f, baseZ + 0.62f, 0.38f, StoneMasonryDark, outline = outline, alpha = alpha, drawShadow = false)
+    val midX = (x0 + x1) * 0.5f; val midY = (y0 + y1) * 0.5f
+    val glow = 0.78f + sin(time * 5f) * 0.2f
+    drawSphere3D(iso.project(midX, midY, baseZ + 1.10f), radius = iso.tilePx * 0.09f, color = teamBright, alpha = glow * alpha)
+    drawLine(teamColor.copy(alpha = alpha), iso.project(x0 + 0.14f, y1 - 0.14f, baseZ + 0.90f), iso.project(x1 - 0.14f, y1 - 0.14f, baseZ + 0.90f), strokeWidth = 3.6f)
 }
 
-private fun DrawScope.drawGate(
-    tl: Offset,
-    w: Float,
-    h: Float,
-    level: Int,
-    teamColor: Color,
-    teamBright: Color,
-    outline: Color,
-    time: Float,
-    alpha: Float
+private fun DrawScope.drawIsoRocNest(
+    iso: IsoProjector,
+    x0: Float, y0: Float, x1: Float, y1: Float, baseZ: Float,
+    teamColor: Color, teamBright: Color, outline: Color, time: Float, alpha: Float
 ) {
-    val stone = (if (level >= 3) Color(0xFF8C8C88) else StoneMasonry).copy(alpha = alpha)
-    val towerDark = StoneMasonryDark.copy(alpha = alpha)
-
-    // Left and right flanking gatehouse bastions
-    val pillarW = w * 0.26f
-    drawRect(towerDark, Offset(tl.x + w * 0.02f, tl.y + h * 0.14f), Size(pillarW, h * 0.78f))
-    drawRect(stone, Offset(tl.x + w * 0.04f, tl.y + h * 0.12f), Size(pillarW - 2f, h * 0.72f))
-    drawRect(outline, Offset(tl.x + w * 0.04f, tl.y + h * 0.12f), Size(pillarW - 2f, h * 0.72f), style = Stroke(1.8f))
-    drawBattlements(tl.x + w * 0.04f, tl.y + h * 0.14f, pillarW - 2f, h * 0.12f, stone, outline, 2)
-
-    val rx = tl.x + w * 0.72f
-    drawRect(towerDark, Offset(rx, tl.y + h * 0.14f), Size(pillarW, h * 0.78f))
-    drawRect(stone, Offset(rx + 2f, tl.y + h * 0.12f), Size(pillarW - 2f, h * 0.72f))
-    drawRect(outline, Offset(rx + 2f, tl.y + h * 0.12f), Size(pillarW - 2f, h * 0.72f), style = Stroke(1.8f))
-    drawBattlements(rx + 2f, tl.y + h * 0.14f, pillarW - 2f, h * 0.12f, stone, outline, 2)
-
-    // Overhead stone bridge arch connecting the two bastions
-    drawRect(stone, Offset(tl.x + w * 0.24f, tl.y + h * 0.16f), Size(w * 0.52f, h * 0.24f))
-    drawRect(outline, Offset(tl.x + w * 0.24f, tl.y + h * 0.16f), Size(w * 0.52f, h * 0.24f), style = Stroke(1.6f))
-    drawRect(teamColor.copy(alpha = alpha), Offset(tl.x + w * 0.24f, tl.y + h * 0.24f), Size(w * 0.52f, h * 0.09f))
-
-    // Openable timber/iron portcullis archway (distinct from solid wall)
-    val gateX = tl.x + w * 0.28f
-    val gateY = tl.y + h * 0.40f
-    val gateW = w * 0.44f
-    val gateH = h * 0.46f
-    drawRoundRect(Color(0xFF3E2716).copy(alpha = 0.88f * alpha), Offset(gateX, gateY), Size(gateW, gateH), CornerRadius(6f, 6f))
-    // Iron portcullis bars
-    val barColor = (if (level >= 2) Color(0xFFB0BEC5) else Color(0xFF6D4C41)).copy(alpha = alpha)
-    for (i in 1..3) {
-        val bx = gateX + gateW * (i / 4f)
-        drawLine(barColor, Offset(bx, gateY), Offset(bx, gateY + gateH * 0.72f), strokeWidth = 2.2f)
-    }
-    drawLine(barColor, Offset(gateX, gateY + gateH * 0.32f), Offset(gateX + gateW, gateY + gateH * 0.32f), strokeWidth = 2.2f)
-    drawLine(teamBright.copy(alpha = 0.85f * alpha), Offset(gateX, gateY + gateH * 0.74f), Offset(gateX + gateW, gateY + gateH * 0.74f), strokeWidth = 2.0f)
-
-    // Friendly twin banners on top of gatehouse
-    if (level >= 2) {
-        drawBanner(tl.x + w * 0.16f, tl.y + h * 0.12f, h * 0.24f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
-        drawBanner(tl.x + w * 0.84f, tl.y + h * 0.12f, h * 0.24f, teamColor.copy(alpha = alpha), teamBright.copy(alpha = alpha), time, outline)
-    }
+    val c = iso.project((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, baseZ)
+    drawCylinder3D(c.x, c.y + 4f, iso.tilePx * 0.88f, iso.tilePx * 0.82f, iso.tilePx * 0.36f, ryRatio = 0.50f, bodyColor = StoneMasonryDark, capColor = Color(0xFF7D5324), alpha = alpha)
+    val perchY = c.y + 4f - iso.tilePx * 0.36f
+    val pulse = 0.76f + sin(time * 3.0f) * 0.24f
+    drawOval(Brush.radialGradient(listOf(BrightGold.copy(alpha = pulse * alpha), teamColor.copy(alpha = 0.55f * alpha), Color.Transparent), Offset(c.x, perchY), iso.tilePx * 0.58f), Offset(c.x - iso.tilePx * 0.55f, perchY - iso.tilePx * 0.26f), Size(iso.tilePx * 1.10f, iso.tilePx * 0.52f))
+    drawOval(outline.copy(alpha = 0.5f), Offset(c.x - iso.tilePx * 0.72f, perchY - iso.tilePx * 0.34f), Size(iso.tilePx * 1.44f, iso.tilePx * 0.68f), style = Stroke(2.2f))
+    drawLine(teamBright.copy(alpha = alpha), Offset(c.x - iso.tilePx * 0.26f, perchY), Offset(c.x, perchY + 6f), strokeWidth = 2.6f)
+    drawLine(teamBright.copy(alpha = alpha), Offset(c.x + iso.tilePx * 0.26f, perchY), Offset(c.x, perchY + 6f), strokeWidth = 2.6f)
 }
 
-private fun DrawScope.drawBattlements(
-    x: Float,
-    y: Float,
-    width: Float,
-    height: Float,
-    color: Color,
-    outline: Color,
-    count: Int
-) {
-    val merlonW = width / (count * 2f - 1f)
-    for (i in 0 until count) {
-        val mx = x + i * merlonW * 2f
-        drawRect(color, Offset(mx, y - height), Size(merlonW, height))
-        drawRect(outline, Offset(mx, y - height), Size(merlonW, height), style = Stroke(1f))
-    }
-}
-
-private fun DrawScope.drawWarmWindow(x: Float, y: Float, w: Float, h: Float, alpha: Float) {
-    drawRoundRect(Color(0xFFFFD56B).copy(alpha = 0.85f * alpha), Offset(x, y), Size(w, h), CornerRadius(2f, 2f))
-    drawRoundRect(Color(0xFF3E2723).copy(alpha = alpha), Offset(x, y), Size(w, h), CornerRadius(2f, 2f), style = Stroke(1.1f))
-}
-
-private fun DrawScope.drawBanner(
-    poleX: Float,
-    poleBaseY: Float,
-    poleH: Float,
-    teamColor: Color,
-    trimColor: Color,
-    time: Float,
-    outline: Color
-) {
-    val topY = poleBaseY - poleH
-    drawLine(Color(0xFF4A311E), Offset(poleX, poleBaseY), Offset(poleX, topY), strokeWidth = 2.2f)
-    val flutter = sin(time * 5.2f + poleX * 0.1f) * 3f
-    val flag = Path().apply {
-        moveTo(poleX, topY)
-        lineTo(poleX + poleH * 0.78f, topY + poleH * 0.16f + flutter)
-        lineTo(poleX + poleH * 0.56f, topY + poleH * 0.30f + flutter * 0.5f)
-        lineTo(poleX + poleH * 0.78f, topY + poleH * 0.44f + flutter)
-        lineTo(poleX, topY + poleH * 0.46f)
-        close()
-    }
-    drawPath(flag, color = teamColor)
-    drawPath(flag, color = trimColor, style = Stroke(1.2f))
-    drawCircle(BrightGold, radius = 2.3f, center = Offset(poleX, topY))
-    drawLine(outline.copy(alpha = 0.4f), Offset(poleX, poleBaseY), Offset(poleX, topY), strokeWidth = 0.8f)
-}
-
-private fun DrawScope.drawScaffolding(tl: Offset, w: Float, h: Float, progress: Float, outline: Color) {
-    val timber = Color(0xFF8D6E48).copy(alpha = 0.85f)
-    drawLine(timber, Offset(tl.x + 4f, tl.y + h - 4f), Offset(tl.x + 4f, tl.y + h * (1f - progress)), strokeWidth = 3f)
-    drawLine(timber, Offset(tl.x + w - 4f, tl.y + h - 4f), Offset(tl.x + w - 4f, tl.y + h * (1f - progress)), strokeWidth = 3f)
-    drawLine(outline, Offset(tl.x + 4f, tl.y + h * 0.65f), Offset(tl.x + w - 4f, tl.y + h * 0.40f), strokeWidth = 1.6f)
-}
-
-private fun DrawScope.drawBuildingBar(x: Float, y: Float, width: Float, ratio: Float, color: Color) {
+private fun DrawScope.drawIsoBar(x: Float, y: Float, width: Float, ratio: Float, color: Color) {
     val r = ratio.coerceIn(0f, 1f)
-    drawRoundRect(Color(0xCC0E0C0A), Offset(x, y), Size(width, 6f), CornerRadius(3f, 3f))
+    drawRoundRect(Color(0xDD0E0C0A), Offset(x, y), Size(width, 6f), CornerRadius(3f, 3f))
     drawRoundRect(color, Offset(x + 1f, y + 1f), Size((width - 2f) * r, 4f), CornerRadius(2f, 2f))
 }

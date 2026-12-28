@@ -1,10 +1,14 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,9 +36,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
 import com.example.game.config.GameConfig
 import com.example.game.engine.RocManager
 import com.example.game.model.BuildingType
@@ -94,21 +106,48 @@ fun RocCommandPanel(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Illustrated Roc Hero Card Header
+            val previewRoc = if (LocalInspectionMode.current) painterResource(R.drawable.mythical_roc_unit_1798409352214) else null
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(108.dp)
+                    .clip(RoundedCornerShape(10.dp))
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AsyncImage(
+                    model = R.drawable.mythical_roc_unit_1798409352214,
+                    contentDescription = "طائر الرخ الأسطوري",
+                    placeholder = previewRoc,
+                    error = previewRoc,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color(0x220E1216),
+                                1.0f to Color(0xDA0E1216)
+                            )
+                        )
+                )
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.align(Alignment.TopEnd).testTag("close_roc_panel")
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = ParchmentText)
+                }
+                Row(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Icon(Icons.Default.FlightTakeoff, contentDescription = null, tint = BrightGold)
                     Column {
-                        Text("قيادة طائر الرخ الأسطوري", style = MaterialTheme.typography.titleMedium, color = BrightGold)
-                        Text("لا يهاجم • لا يتلقى ضرراً • يحلّق فوق الجبال والأنهار", style = MaterialTheme.typography.labelSmall, color = EmeraldPeace)
+                        Text("طائر الرخ الأسطوري", style = MaterialTheme.typography.titleMedium, color = BrightGold)
+                        Text("استكشاف ونقل جوي • لا يتلقى ضرراً", style = MaterialTheme.typography.labelSmall, color = EmeraldPeace)
                     }
-                }
-                IconButton(onClick = onClose, modifier = Modifier.testTag("close_roc_panel")) {
-                    Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = ParchmentText)
                 }
             }
 

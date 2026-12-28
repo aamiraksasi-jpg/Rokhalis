@@ -3,6 +3,7 @@ package com.example.ui.components.renderers
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -13,11 +14,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.example.game.model.Building
 import com.example.game.model.BuildingType
+import com.example.game.model.ExpansionZone
 import com.example.game.model.Faction
 import com.example.game.model.GameState
-import com.example.game.model.ExpansionZone
 import com.example.game.model.PeaceWarState
 import com.example.game.model.ResourceNode
 import com.example.game.model.ResourceType
@@ -33,157 +33,217 @@ import com.example.ui.theme.DirtRoadBase
 import com.example.ui.theme.DirtRoadEdge
 import com.example.ui.theme.EmeraldPeace
 import com.example.ui.theme.ForestCanopyDark
-import com.example.ui.theme.ForestCanopyLight
 import com.example.ui.theme.LapisGlow
-import com.example.ui.theme.MountainBase
 import com.example.ui.theme.MountainSnow
 import com.example.ui.theme.RockyGround
 import com.example.ui.theme.RoyalGold
 import com.example.ui.theme.StoneMasonryDark
 import com.example.ui.theme.WaterDeep
-import com.example.ui.theme.WaterLight
 import com.example.ui.theme.WaterShimmer
+import kotlin.math.cos
 import kotlin.math.sin
 
+fun TerrainType.isWater(): Boolean = this == TerrainType.RIVER || this == TerrainType.LAKE
+
 /**
- * Terrain tile renderer with richer organic variation, dirt tufts, flowers, pebbles,
- * shadowed mountain ridges, and animated river shimmer.
+ * Ground elevation (in world Z units) for true 3D isometric terrain relief.
  */
-fun DrawScope.drawClassicTerrainTile(
+fun terrainElevation(tile: TerrainType, tx: Int, ty: Int): Float = when (tile) {
+    TerrainType.RIVER, TerrainType.LAKE -> -0.26f
+    TerrainType.AGRICULTURAL -> 0.0f
+    TerrainType.GRASSLAND -> 0.02f + (sin(tx * 0.28f + ty * 0.22f) * 0.04f).coerceAtLeast(0f)
+    TerrainType.FOREST -> 0.05f
+    TerrainType.ROCKY -> 0.16f
+    TerrainType.MOUNTAIN -> 0.26f
+}
+
+/**
+ * Draws a single 3D isometric terrain diamond tile prism with exposed vertical cliff skirts
+ * whenever a tile is higher than its southern/eastern neighbor (creating unmistakable 3D terrain steps
+ * and sunken river trenches!). Drawn in back-to-front (tx + ty) order.
+ */
+fun DrawScope.drawIsoTerrainTile(
+    iso: IsoProjector,
     tile: TerrainType,
     tx: Int,
     ty: Int,
-    sx: Float,
-    sy: Float,
-    tilePx: Float,
     time: Float,
-    highQ: Boolean
+    highQ: Boolean,
+    southTerrain: TerrainType,
+    eastTerrain: TerrainType,
+    northTerrain: TerrainType,
+    westTerrain: TerrainType
 ) {
+    val elev = terrainElevation(tile, tx, ty)
     val hash = ((tx * 73856093) xor (ty * 19349663)) and 0xFF
-    val hash2 = ((tx * 19349663) xor (ty * 83492791)) and 0xFF
     val subtle = hash / 255f
+    val hill = (sin(tx * 0.34f + ty * 0.21f) * 0.5f + cos(tx * 0.17f - ty * 0.38f) * 0.5f)
+
     val base = when (tile) {
         TerrainType.GRASSLAND -> when {
-            subtle > 0.72f -> Color(0xFF699648)
-            subtle > 0.44f -> Color(0xFF618B42)
-            subtle > 0.18f -> Color(0xFF5A833E)
-            else -> Color(0xFF659045)
+            subtle > 0.72f -> Color(0xFF6B9949)
+            subtle > 0.44f -> Color(0xFF628E42)
+            subtle > 0.18f -> Color(0xFF5B853E)
+            else -> Color(0xFF669245)
         }
-        TerrainType.FOREST -> if (subtle > 0.5f) Color(0xFF3E6831) else Color(0xFF355C2B)
-        TerrainType.AGRICULTURAL -> if (subtle > 0.5f) AgriSoil else Color(0xFF8E8240)
-        TerrainType.ROCKY -> if (subtle > 0.5f) RockyGround else Color(0xFF79756A)
-        TerrainType.MOUNTAIN -> Color(0xFF5B564D)
+        TerrainType.FOREST -> if (subtle > 0.5f) Color(0xFF3E6831) else Color(0xFF345B2A)
+        TerrainType.AGRICULTURAL -> if (subtle > 0.5f) AgriSoil else Color(0xFF8F8341)
+        TerrainType.ROCKY -> if (subtle > 0.5f) RockyGround else Color(0xFF79756B)
+        TerrainType.MOUNTAIN -> Color(0xFF57524A)
         TerrainType.RIVER -> WaterDeep
-        TerrainType.LAKE -> Color(0xFF286C85)
+        TerrainType.LAKE -> Color(0xFF1E6078)
     }
-    // Slight overdraw eliminates hairline seams between neighboring terrain tiles
-    drawRect(color = base, topLeft = Offset(sx - 0.8f, sy - 0.8f), size = Size(tilePx + 1.8f, tilePx + 1.8f))
 
-    // Soft overlapping organic pigment blotch across edges so ground looks painted, never grid-tiled
-    if (tile == TerrainType.GRASSLAND || tile == TerrainType.FOREST || tile == TerrainType.AGRICULTURAL) {
-        val blendTint = when (tile) {
-            TerrainType.GRASSLAND -> if (hash2 % 2 == 0) Color(0x227DB252) else Color(0x2047692E)
-            TerrainType.FOREST -> Color(0x2825461F)
-            else -> Color(0x22A99752)
+    val topColor = if (tile.isWater()) base else {
+        if (hill > 0.08f) Light3D.sunlit(base, hill * 0.16f)
+        else Light3D.shaded(base, -hill * 0.18f)
+    }
+
+    val x0 = tx.toFloat()
+    val y0 = ty.toFloat()
+    val x1 = x0 + 1f
+    val y1 = y0 + 1f
+
+    // Draw vertical cliff/bank walls on SW (y = y1) and SE (x = x1) if higher than neighbors
+    val southElev = terrainElevation(southTerrain, tx, ty + 1)
+    val eastElev = terrainElevation(eastTerrain, tx + 1, ty)
+    val cliffBase = if (tile == TerrainType.ROCKY || tile == TerrainType.MOUNTAIN) Color(0xFF6A6357) else Color(0xFF705638)
+
+    if (elev > southElev + 0.04f) {
+        val drop = southElev.coerceAtMost(elev)
+        val tW = iso.project(x0, y1, elev)
+        val tS = iso.project(x1, y1, elev)
+        val bS = iso.project(x1, y1, drop)
+        val bW = iso.project(x0, y1, drop)
+        val face = Path().apply { moveTo(tW.x, tW.y); lineTo(tS.x, tS.y); lineTo(bS.x, bS.y); lineTo(bW.x, bW.y); close() }
+        drawPath(face, color = Light3D.sunlit(cliffBase, 0.06f))
+        if (southTerrain.isWater()) {
+            drawLine(Color(0x99DDF4FC), bW, bS, strokeWidth = 1.6f)
         }
-        val ox = (hash / 255f) * tilePx
-        val oy = (hash2 / 255f) * tilePx
-        drawCircle(blendTint, radius = tilePx * 0.72f, center = Offset(sx + ox, sy + oy))
+    }
+    if (elev > eastElev + 0.04f) {
+        val drop = eastElev.coerceAtMost(elev)
+        val tS = iso.project(x1, y1, elev)
+        val tE = iso.project(x1, y0, elev)
+        val bE = iso.project(x1, y0, drop)
+        val bS = iso.project(x1, y1, drop)
+        val face = Path().apply { moveTo(tS.x, tS.y); lineTo(tE.x, tE.y); lineTo(bE.x, bE.y); lineTo(bS.x, bS.y); close() }
+        drawPath(face, color = Light3D.shaded(cliffBase, 0.42f))
+        if (eastTerrain.isWater()) {
+            drawLine(Color(0x88DDF4FC), bS, bE, strokeWidth = 1.5f)
+        }
+    }
+
+    // Seamless overlapping diamond top cap (eliminates hairline tile grid seams!)
+    drawIsoQuad(iso, x0, y0, x1, y1, elev, topColor, expandPx = 1.15f)
+
+    // Back-edge recessed shadow inside water trenches along N/W borders
+    if (tile.isWater()) {
+        if (!northTerrain.isWater()) {
+            val n = iso.project(x0, y0, elev)
+            val e = iso.project(x1, y0, elev)
+            drawLine(Color(0x880B1C28), n, e, strokeWidth = (iso.tilePx * 0.14f).coerceAtLeast(3f))
+            drawLine(Color(0x88CFEFF9), Offset(n.x, n.y + 2f), Offset(e.x, e.y + 2f), strokeWidth = 1.4f)
+        }
+        if (!westTerrain.isWater()) {
+            val n = iso.project(x0, y0, elev)
+            val w = iso.project(x0, y1, elev)
+            drawLine(Color(0x700B1C28), n, w, strokeWidth = (iso.tilePx * 0.12f).coerceAtLeast(2.5f))
+        }
+        if (highQ) {
+            val shimmer = sin(time * 2.2f + tx * 0.75f + ty * 0.85f)
+            if (shimmer > 0.15f) {
+                val c = iso.project(tx + 0.5f, ty + 0.5f, elev)
+                val shift = shimmer * iso.tilePx * 0.08f
+                drawLine(
+                    color = WaterShimmer.copy(alpha = 0.50f * shimmer.coerceIn(0f, 1f)),
+                    start = Offset(c.x - iso.tilePx * 0.22f + shift, c.y - iso.tilePx * 0.04f),
+                    end = Offset(c.x + iso.tilePx * 0.22f + shift, c.y + iso.tilePx * 0.04f),
+                    strokeWidth = 1.9f
+                )
+            }
+        }
+        return
     }
 
     if (!highQ) return
+    val center = iso.project(tx + 0.5f, ty + 0.5f, elev)
     when (tile) {
         TerrainType.GRASSLAND -> {
             if (hash % 7 == 0) {
-                // Soft sunlit grass tuft with ground shade
-                drawLine(Color(0x38283B1A), Offset(sx + tilePx * 0.28f, sy + tilePx * 0.75f), Offset(sx + tilePx * 0.36f, sy + tilePx * 0.70f), strokeWidth = 2.0f)
-                drawLine(Color(0xFF82B658).copy(alpha = 0.55f), Offset(sx + tilePx * 0.25f, sy + tilePx * 0.73f), Offset(sx + tilePx * 0.19f, sy + tilePx * 0.49f), strokeWidth = 1.6f)
-                drawLine(Color(0xFF82B658).copy(alpha = 0.55f), Offset(sx + tilePx * 0.30f, sy + tilePx * 0.73f), Offset(sx + tilePx * 0.36f, sy + tilePx * 0.51f), strokeWidth = 1.6f)
+                val sway = sin(time * 1.9f + hash) * iso.tilePx * 0.028f
+                drawLine(Color(0xFF8EC25E).copy(alpha = 0.68f), center, Offset(center.x - 4f + sway, center.y - iso.tilePx * 0.16f), strokeWidth = 1.6f)
+                drawLine(Color(0xFF70A446).copy(alpha = 0.68f), center, Offset(center.x + 3f + sway, center.y - iso.tilePx * 0.13f), strokeWidth = 1.5f)
             } else if (hash % 31 == 0) {
-                // Tiny wildflower speckle
-                drawCircle(Color(0xFFFFF59D).copy(alpha = 0.68f), radius = tilePx * 0.052f, center = Offset(sx + tilePx * 0.62f, sy + tilePx * 0.42f))
-            } else if (hash % 23 == 0) {
-                // Textured pebble with contact shadow
-                drawOval(Color(0x33000000), Offset(sx + tilePx * 0.44f, sy + tilePx * 0.67f), Size(tilePx * 0.14f, tilePx * 0.07f))
-                drawCircle(Color(0xFF939084).copy(alpha = 0.62f), radius = tilePx * 0.06f, center = Offset(sx + tilePx * 0.48f, sy + tilePx * 0.66f))
+                drawSphere3D(Offset(center.x + 4f, center.y - 2f), radius = iso.tilePx * 0.05f, color = Color(0xFFFFF176), alpha = 0.85f)
             }
-        }
-        TerrainType.RIVER, TerrainType.LAKE -> {
-            // Layered depth bands + dual animated light ripples
-            val depthTone = if (tile == TerrainType.RIVER) Color(0xFF1A4E66) else Color(0xFF1F5A73)
-            drawCircle(depthTone.copy(alpha = 0.46f), radius = tilePx * 0.66f, center = Offset(sx + tilePx * 0.52f, sy + tilePx * 0.56f))
-            drawCircle(WaterLight.copy(alpha = 0.24f), radius = tilePx * 0.40f, center = Offset(sx + tilePx * 0.36f, sy + tilePx * 0.36f))
-            val shimmer = sin(time * 2.1f + tx * 0.75f + ty * 0.85f)
-            if (shimmer > 0.18f) {
-                val shift = shimmer * tilePx * 0.06f
-                drawLine(
-                    color = WaterShimmer.copy(alpha = 0.44f),
-                    start = Offset(sx + tilePx * 0.14f + shift, sy + tilePx * 0.46f),
-                    end = Offset(sx + tilePx * 0.72f + shift, sy + tilePx * 0.40f),
-                    strokeWidth = 2f
-                )
-            }
-            if (hash % 3 == 0 && shimmer < -0.15f) {
-                drawLine(
-                    color = WaterShimmer.copy(alpha = 0.28f),
-                    start = Offset(sx + tilePx * 0.28f, sy + tilePx * 0.70f),
-                    end = Offset(sx + tilePx * 0.80f, sy + tilePx * 0.66f),
-                    strokeWidth = 1.5f
-                )
-            }
-        }
-        TerrainType.MOUNTAIN -> {
-            // Grounded base shadow + sunlit/shaded stepped craggy slopes + snow ridge
-            drawOval(Color(0x48000000), Offset(sx + tilePx * 0.08f, sy + tilePx * 0.76f), Size(tilePx * 0.96f, tilePx * 0.28f))
-            val leftSlope = Path().apply {
-                moveTo(sx + tilePx * 0.02f, sy + tilePx * 0.94f)
-                lineTo(sx + tilePx * 0.32f, sy + tilePx * 0.42f)
-                lineTo(sx + tilePx * 0.50f, sy + tilePx * 0.05f)
-                lineTo(sx + tilePx * 0.50f, sy + tilePx * 0.94f)
-                close()
-            }
-            val rightSlope = Path().apply {
-                moveTo(sx + tilePx * 0.50f, sy + tilePx * 0.05f)
-                lineTo(sx + tilePx * 0.72f, sy + tilePx * 0.45f)
-                lineTo(sx + tilePx * 0.98f, sy + tilePx * 0.94f)
-                lineTo(sx + tilePx * 0.50f, sy + tilePx * 0.94f)
-                close()
-            }
-            drawPath(leftSlope, color = Color(0xFF837D73))
-            drawPath(rightSlope, color = Color(0xFF44403A))
-            drawLine(Color(0xFF33302B), Offset(sx + tilePx * 0.50f, sy + tilePx * 0.05f), Offset(sx + tilePx * 0.50f, sy + tilePx * 0.94f), strokeWidth = 1.3f)
-            val snow = Path().apply {
-                moveTo(sx + tilePx * 0.33f, sy + tilePx * 0.39f)
-                lineTo(sx + tilePx * 0.50f, sy + tilePx * 0.05f)
-                lineTo(sx + tilePx * 0.67f, sy + tilePx * 0.39f)
-                lineTo(sx + tilePx * 0.55f, sy + tilePx * 0.31f)
-                lineTo(sx + tilePx * 0.44f, sy + tilePx * 0.36f)
-                close()
-            }
-            drawPath(snow, color = MountainSnow)
         }
         TerrainType.FOREST -> {
-            // Soft mossy dappled canopy shadows across the forest floor
-            drawCircle(ForestCanopyDark.copy(alpha = 0.52f), radius = tilePx * 0.38f, center = Offset(sx + tilePx * 0.32f, sy + tilePx * 0.42f))
-            drawCircle(ForestCanopyLight.copy(alpha = 0.30f), radius = tilePx * 0.28f, center = Offset(sx + tilePx * 0.68f, sy + tilePx * 0.62f))
+            drawCircle(ForestCanopyDark.copy(alpha = 0.42f), radius = iso.tilePx * 0.34f, center = center)
         }
         TerrainType.AGRICULTURAL -> {
-            if (hash % 3 == 0) {
-                drawLine(Color(0x304D3C18), Offset(sx + 2f, sy + tilePx * 0.30f), Offset(sx + tilePx - 2f, sy + tilePx * 0.30f), strokeWidth = 1.6f)
-                drawLine(Color(0x304D3C18), Offset(sx + 2f, sy + tilePx * 0.68f), Offset(sx + tilePx - 2f, sy + tilePx * 0.68f), strokeWidth = 1.6f)
-            }
+            val f0 = iso.project(tx + 0.1f, ty + 0.35f, elev)
+            val f1 = iso.project(tx + 0.9f, ty + 0.35f, elev)
+            val g0 = iso.project(tx + 0.1f, ty + 0.70f, elev)
+            val g1 = iso.project(tx + 0.9f, ty + 0.70f, elev)
+            drawLine(Color(0x4535250F), f0, f1, strokeWidth = 1.6f)
+            drawLine(Color(0x4535250F), g0, g1, strokeWidth = 1.6f)
         }
         TerrainType.ROCKY -> {
-            drawOval(Color(0x36000000), Offset(sx + tilePx * 0.19f, sy + tilePx * 0.60f), Size(tilePx * 0.32f, tilePx * 0.18f))
-            drawOval(Color(0xFF5D5950), Offset(sx + tilePx * 0.16f, sy + tilePx * 0.54f), Size(tilePx * 0.30f, tilePx * 0.20f))
-            drawOval(Color(0xFFA6A195), Offset(sx + tilePx * 0.56f, sy + tilePx * 0.26f), Size(tilePx * 0.24f, tilePx * 0.16f))
+            drawIsoBox3D(iso, tx + 0.25f, ty + 0.25f, tx + 0.56f, ty + 0.56f, elev, 0.18f, Color(0xFF8A857A), drawShadow = true, strokeWidth = 0.8f)
         }
+        else -> Unit
     }
 }
 
 /**
- * Draws soft worn dirt roads connecting each kingdom's Town Center to its fixed mines
- * and its owned settlement centers for an authentic Empire Earth village layout.
+ * Draws a dramatic sculpted 3D isometric mountain peak rising high above its rocky base slab.
+ */
+fun DrawScope.drawClassicMountainPeak3D(
+    iso: IsoProjector,
+    tx: Int,
+    ty: Int
+) {
+    val hash = ((tx * 374761393) xor (ty * 668265263)) and 0xFF
+    val heightZ = 1.45f + (hash / 255f) * 0.95f
+    val baseZ = terrainElevation(TerrainType.MOUNTAIN, tx, ty)
+
+    val n = iso.project(tx - 0.12f, ty - 0.12f, baseZ)
+    val e = iso.project(tx + 1.12f, ty - 0.12f, baseZ)
+    val s = iso.project(tx + 1.12f, ty + 1.12f, baseZ)
+    val w = iso.project(tx - 0.12f, ty + 1.12f, baseZ)
+    val peak = iso.project(tx + 0.48f, ty + 0.46f, baseZ + heightZ)
+
+    // Cast SE mountain shadow
+    drawIsoCastShadow(iso, tx.toFloat(), ty.toFloat(), tx + 1f, ty + 1f, heightZ * 0.65f, baseZ, alpha = 0.34f)
+
+    // Back sunlit shoulder
+    val backLeft = Path().apply { moveTo(n.x, n.y); lineTo(w.x, w.y); lineTo(peak.x, peak.y); close() }
+    val backRight = Path().apply { moveTo(n.x, n.y); lineTo(e.x, e.y); lineTo(peak.x, peak.y); close() }
+    val frontLeft = Path().apply { moveTo(w.x, w.y); lineTo(s.x, s.y); lineTo(peak.x, peak.y); close() }
+    val frontRight = Path().apply { moveTo(s.x, s.y); lineTo(e.x, e.y); lineTo(peak.x, peak.y); close() }
+
+    drawPath(backLeft, color = Color(0xFF9E9689))
+    drawPath(backRight, color = Color(0xFF5A5652))
+    drawPath(frontLeft, brush = Brush.linearGradient(listOf(Color(0xFFB5AC9E), Color(0xFF7B7468)), peak, w))
+    drawPath(frontRight, brush = Brush.linearGradient(listOf(Color(0xFF4A4850), Color(0xFF282730)), peak, e))
+
+    // Faceted 3D snow cap on upper 38%
+    val snowF = 0.62f
+    fun lerpPt(a: Offset, b: Offset, t: Float) = Offset(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+    val sw = lerpPt(w, peak, snowF)
+    val ss = lerpPt(s, peak, snowF)
+    val se = lerpPt(e, peak, snowF)
+    val snowLeft = Path().apply { moveTo(peak.x, peak.y); lineTo(sw.x, sw.y); lineTo(ss.x, ss.y); close() }
+    val snowRight = Path().apply { moveTo(peak.x, peak.y); lineTo(ss.x, ss.y); lineTo(se.x, se.y); close() }
+    drawPath(snowLeft, color = MountainSnow)
+    drawPath(snowRight, color = Color(0xFFAFC0D4))
+    drawLine(Color(0xFFE5DEC9).copy(alpha = 0.6f), peak, s, strokeWidth = 1.2f)
+    drawLine(Color(0xFF1F1D26), peak, e, strokeWidth = 1.1f)
+}
+
+/**
+ * Draws soft sunken worn dirt roads along the true 3D isometric ground plane.
  */
 fun DrawScope.drawKingdomDirtRoads(
     gameState: GameState,
@@ -193,41 +253,38 @@ fun DrawScope.drawKingdomDirtRoads(
     fun roadBetween(ax: Float, ay: Float, bx: Float, by: Float, widthTiles: Float) {
         val a = toScreen(ax, ay)
         val b = toScreen(bx, by)
-        val edgeW = (widthTiles + 0.14f) * tilePx
-        val roadW = widthTiles * tilePx
-        drawLine(DirtRoadEdge.copy(alpha = 0.42f), a, b, strokeWidth = edgeW)
-        drawLine(DirtRoadBase.copy(alpha = 0.56f), a, b, strokeWidth = roadW)
+        drawLine(DirtRoadEdge.copy(alpha = 0.45f), a, b, strokeWidth = (widthTiles + 0.16f) * tilePx)
+        drawLine(DirtRoadBase.copy(alpha = 0.64f), a, b, strokeWidth = widthTiles * tilePx)
     }
 
     for (faction in listOf(Faction.PLAYER, Faction.ENEMY)) {
         val tc = gameState.buildings.firstOrNull { it.faction == faction && it.type == BuildingType.TOWN_CENTER } ?: continue
         val kingdom = gameState.kingdom(faction)
-        // Connect TC to nearby fixed kingdom mines
         gameState.resourceNodes
             .filter { it.isFixedKingdomMine && kingdom.territory.contains(it.tileX + 0.5f, it.tileY + 0.5f) }
             .forEach { mine ->
-                roadBetween(tc.centerX, tc.centerY, mine.tileX + 0.5f, mine.tileY + 0.5f, 0.36f)
+                roadBetween(tc.centerX, tc.centerY, mine.tileX + 0.5f, mine.tileY + 0.5f, 0.34f)
             }
-        // Connect TC to owned settlements
         kingdom.settlements.forEach { s ->
-            roadBetween(tc.centerX, tc.centerY, s.baseTerritory.centerX, s.baseTerritory.centerY, 0.40f)
+            roadBetween(tc.centerX, tc.centerY, s.baseTerritory.centerX, s.baseTerritory.centerY, 0.38f)
         }
     }
 }
 
-fun DrawScope.drawClassicTerritory(
+/**
+ * Draws territory borders cleanly lying flat on the tilted 3D isometric plane,
+ * with raised 3D corner marker bollards on square settlement territories!
+ */
+fun DrawScope.drawIsoTerritory(
+    iso: IsoProjector,
     territory: Territory,
     state: PeaceWarState,
     faction: Faction,
-    toScreen: (Float, Float) -> Offset,
-    tilePx: Float,
     time: Float,
     isSettlement: Boolean = false,
     customColor: Color? = null,
     customGlow: Color? = null
 ) {
-    val c = toScreen(territory.centerX, territory.centerY)
-    val r = territory.radius * tilePx
     val baseColor = customGlow ?: if (faction == Faction.PLAYER) LapisGlow else CrimsonGlow
     val borderBase = customColor ?: if (faction == Faction.PLAYER) EmeraldPeace else baseColor
     val ringColor = when {
@@ -236,59 +293,48 @@ fun DrawScope.drawClassicTerritory(
         state == PeaceWarState.RETURNING_TO_PEACE -> AmberReturning
         else -> CrimsonEnemy
     }
-    val pulse = if (state == PeaceWarState.WAR) 0.68f + sin(time * 5f) * 0.22f else 0.85f
-    val strokeWidth = if (isSettlement) 3.4f else 3.8f
+    val pulse = if (state == PeaceWarState.WAR) 0.70f + sin(time * 5f) * 0.22f else 0.86f
+    val strokeWidth = if (isSettlement) 3.0f else 3.4f
     val dash = if (isSettlement) floatArrayOf(12f, 7f) else floatArrayOf(18f, 10f)
+    val z = 0.08f
 
     if (territory.isSquare) {
-        val topLeft = Offset(c.x - r, c.y - r)
-        val rectSize = Size(r * 2f, r * 2f)
-        drawRect(
-            color = baseColor.copy(alpha = if (isSettlement) 0.12f else 0.06f),
-            topLeft = topLeft,
-            size = rectSize
-        )
-        drawRect(
-            color = ringColor.copy(alpha = pulse),
-            topLeft = topLeft,
-            size = rectSize,
-            style = Stroke(width = strokeWidth, pathEffect = PathEffect.dashPathEffect(dash))
-        )
-        // Corner bastion markers for crisp square territorial border readability
-        val cornerLen = (r * 0.14f).coerceIn(8f, 22f)
-        val corners = listOf(
-            Offset(c.x - r, c.y - r) to Pair(Offset(cornerLen, 0f), Offset(0f, cornerLen)),
-            Offset(c.x + r, c.y - r) to Pair(Offset(-cornerLen, 0f), Offset(0f, cornerLen)),
-            Offset(c.x - r, c.y + r) to Pair(Offset(cornerLen, 0f), Offset(0f, -cornerLen)),
-            Offset(c.x + r, c.y + r) to Pair(Offset(-cornerLen, 0f), Offset(0f, -cornerLen))
-        )
-        corners.forEach { (pt, dirs) ->
-            drawLine(ringColor, pt, pt + dirs.first, strokeWidth = strokeWidth + 1.2f)
-            drawLine(ringColor, pt, pt + dirs.second, strokeWidth = strokeWidth + 1.2f)
+        val x0 = territory.centerX - territory.radius
+        val y0 = territory.centerY - territory.radius
+        val x1 = territory.centerX + territory.radius
+        val y1 = territory.centerY + territory.radius
+        val n = iso.project(x0, y0, z)
+        val e = iso.project(x1, y0, z)
+        val s = iso.project(x1, y1, z)
+        val w = iso.project(x0, y1, z)
+        val diamond = Path().apply { moveTo(n.x, n.y); lineTo(e.x, e.y); lineTo(s.x, s.y); lineTo(w.x, w.y); close() }
+        drawPath(diamond, color = baseColor.copy(alpha = if (isSettlement) 0.11f else 0.05f))
+        drawPath(diamond, color = ringColor.copy(alpha = pulse), style = Stroke(strokeWidth, pathEffect = PathEffect.dashPathEffect(dash)))
+        // 3D corner stone border bollards
+        listOf(n, e, s, w).forEach { pt ->
+            drawCylinder3D(pt.x, pt.y + 2f, 5.2f, 4.0f, 12f, bodyColor = ringColor, capColor = BrightGold, drawShadow = true)
         }
     } else {
-        drawCircle(color = baseColor.copy(alpha = if (isSettlement) 0.09f else 0.06f), radius = r, center = c)
-        drawCircle(
-            color = ringColor.copy(alpha = pulse),
-            radius = r,
-            center = c,
-            style = Stroke(
-                width = strokeWidth,
-                pathEffect = PathEffect.dashPathEffect(dash)
-            )
-        )
+        // Isometric ellipse ring approximated with 32 segments on the tilted diamond plane
+        val path = Path()
+        val steps = 32
+        for (i in 0..steps) {
+            val a = (i.toFloat() / steps) * (Math.PI.toFloat() * 2f)
+            val pt = iso.project(territory.centerX + cos(a) * territory.radius, territory.centerY + sin(a) * territory.radius, z)
+            if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+        }
+        path.close()
+        drawPath(path, color = baseColor.copy(alpha = 0.06f))
+        drawPath(path, color = ringColor.copy(alpha = pulse), style = Stroke(strokeWidth, pathEffect = PathEffect.dashPathEffect(dash)))
     }
 }
 
-fun DrawScope.drawExpansionZone(
+fun DrawScope.drawIsoExpansionZone(
+    iso: IsoProjector,
     zone: ExpansionZone,
-    toScreen: (Float, Float) -> Offset,
-    tilePx: Float,
     highlightForSettlement: Boolean,
     textMeasurer: TextMeasurer
 ) {
-    val c = toScreen(zone.centerX, zone.centerY)
-    val r = zone.radius * tilePx
     val zoneColor = when (zone.zoneType) {
         ResourceZoneType.GOLD_RICH -> BrightGold
         ResourceZoneType.FOREST_RICH -> Color(0xFF66BB6A)
@@ -296,51 +342,29 @@ fun DrawScope.drawExpansionZone(
         ResourceZoneType.FERTILE_FARM -> Color(0xFFDCE775)
         ResourceZoneType.STANDARD -> Color(0xFFBDB39A)
     }
-    val topLeft = Offset(c.x - r, c.y - r)
-    val rectSize = Size(r * 2f, r * 2f)
-    drawRect(
-        color = zoneColor.copy(alpha = if (highlightForSettlement) 0.14f else 0.03f),
-        topLeft = topLeft,
-        size = rectSize
-    )
-    drawRect(
-        color = zoneColor.copy(alpha = if (highlightForSettlement) 0.85f else 0.28f),
-        topLeft = topLeft,
-        size = rectSize,
-        style = Stroke(
-            width = if (highlightForSettlement) 3.0f else 1.5f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))
-        )
-    )
-    if (highlightForSettlement || tilePx >= 28f) {
-        val label = zone.zoneType.labelAr
+    val x0 = zone.centerX - zone.radius
+    val y0 = zone.centerY - zone.radius
+    val x1 = zone.centerX + zone.radius
+    val y1 = zone.centerY + zone.radius
+    val n = iso.project(x0, y0, 0.07f)
+    val e = iso.project(x1, y0, 0.07f)
+    val s = iso.project(x1, y1, 0.07f)
+    val w = iso.project(x0, y1, 0.07f)
+    val diamond = Path().apply { moveTo(n.x, n.y); lineTo(e.x, e.y); lineTo(s.x, s.y); lineTo(w.x, w.y); close() }
+    drawPath(diamond, color = zoneColor.copy(alpha = if (highlightForSettlement) 0.14f else 0.03f))
+    drawPath(diamond, color = zoneColor.copy(alpha = if (highlightForSettlement) 0.85f else 0.30f), style = Stroke(if (highlightForSettlement) 2.8f else 1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))))
+    if (highlightForSettlement || iso.tilePx >= 28f) {
+        val c = iso.project(zone.centerX, zone.centerY, 0.07f)
         val bx = c.x - 52f
-        val by = c.y - r * 0.22f
-        drawRoundRect(
-            color = Color(0xCC1E1A14),
-            topLeft = Offset(bx, by),
-            size = Size(104f, 22f),
-            cornerRadius = CornerRadius(11f, 11f)
-        )
-        drawRoundRect(
-            color = zoneColor.copy(alpha = 0.7f),
-            topLeft = Offset(bx, by),
-            size = Size(104f, 22f),
-            cornerRadius = CornerRadius(11f, 11f),
-            style = Stroke(width = 1.2f)
-        )
-        drawText(
-            textMeasurer = textMeasurer,
-            text = label,
-            topLeft = Offset(bx + 10f, by + 3f),
-            style = TextStyle(color = zoneColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        )
+        val by = c.y - 12f
+        drawRoundRect(Color(0xCC1E1A14), Offset(bx, by), Size(104f, 22f), CornerRadius(11f, 11f))
+        drawRoundRect(zoneColor.copy(alpha = 0.7f), Offset(bx, by), Size(104f, 22f), CornerRadius(11f, 11f), style = Stroke(1.2f))
+        drawText(textMeasurer, zone.zoneType.labelAr, Offset(bx + 10f, by + 3f), style = TextStyle(color = zoneColor, fontSize = 10.sp, fontWeight = FontWeight.Bold))
     }
 }
 
 /**
- * Renders natural resource deposits, layered multi-species forests with stumps,
- * stone quarries, and framed timber mine shafts for infinite fixed kingdom mines.
+ * 3D isometric resource nodes anchored directly on the diamond ground plane.
  */
 fun DrawScope.drawClassicResourceNode(
     node: ResourceNode,
@@ -348,65 +372,51 @@ fun DrawScope.drawClassicResourceNode(
     tilePx: Float,
     selected: Boolean,
     time: Float,
-    textMeasurer: TextMeasurer
+    textMeasurer: TextMeasurer,
+    iso: IsoProjector? = null
 ) {
     val hash = ((node.tileX * 374761393) xor (node.tileY * 668265263)) and 0xFF
-    val sizeVar = 0.88f + (hash / 255f) * 0.24f
+    val sizeVar = 0.92f + (hash / 255f) * 0.24f
     val ratio = if (node.isDepleted || node.remaining <= 0) 0.35f
     else (node.remaining.toFloat() / node.maxAmount.toFloat()).coerceIn(0.42f, 1f)
-    val rad = tilePx * 0.40f * ratio * sizeVar
+    val rad = tilePx * 0.44f * ratio * sizeVar
 
     if (selected) {
-        drawCircle(BrightGold, radius = tilePx * 0.58f, center = pos, style = Stroke(width = 3.2f))
+        drawOval(BrightGold.copy(alpha = 0.22f), Offset(pos.x - tilePx * 0.56f, pos.y - tilePx * 0.24f), Size(tilePx * 1.12f, tilePx * 0.54f))
+        drawOval(BrightGold, Offset(pos.x - tilePx * 0.56f, pos.y - tilePx * 0.24f), Size(tilePx * 1.12f, tilePx * 0.54f), style = Stroke(3.0f))
     }
 
-    if (node.isFixedKingdomMine) {
-        // Stone platform collar + golden reinforcement for permanent infinite mine
-        drawRoundRect(
-            color = Color(0xFF423C34),
-            topLeft = Offset(pos.x - tilePx * 0.48f, pos.y - tilePx * 0.42f),
-            size = Size(tilePx * 0.96f, tilePx * 0.88f),
-            cornerRadius = CornerRadius(7f, 7f)
-        )
-        drawRoundRect(
-            color = RoyalGold.copy(alpha = 0.85f),
-            topLeft = Offset(pos.x - tilePx * 0.48f, pos.y - tilePx * 0.42f),
-            size = Size(tilePx * 0.96f, tilePx * 0.88f),
-            cornerRadius = CornerRadius(7f, 7f),
-            style = Stroke(width = 2.1f)
-        )
+    if (node.isFixedKingdomMine && iso != null) {
+        val x0 = node.tileX + 0.05f
+        val y0 = node.tileY + 0.05f
+        drawIsoBox3D(iso, x0, y0, x0 + 0.90f, y0 + 0.90f, 0.02f, 0.14f, Color(0xFF5A5247), topColor = Color(0xFF7D7466), outline = RoyalGold.copy(alpha = 0.9f), drawShadow = true, strokeWidth = 1.6f)
     }
 
     when (node.type) {
-        ResourceType.WOOD -> drawLayeredTree(node, pos, tilePx, rad, hash, time)
-        ResourceType.STONE -> drawStoneQuarry(node, pos, rad, tilePx)
-        ResourceType.GOLD -> drawMineralMine(node, pos, rad, tilePx, Color(0xFFFFCA28), Color(0xFF6B5318), time)
-        ResourceType.IRON -> drawMineralMine(node, pos, rad, tilePx, Color(0xFF90A4AE), Color(0xFF455A64), time)
-        ResourceType.COPPER -> drawMineralMine(node, pos, rad, tilePx, Color(0xFFCF7744), Color(0xFF5D3A24), time)
-        ResourceType.COAL -> drawMineralMine(node, pos, rad, tilePx, Color(0xFF3E3A37), Color(0xFF1F1C1A), time)
+        ResourceType.WOOD -> drawLayeredTree3D(node, pos, tilePx, rad, hash, time)
+        ResourceType.STONE -> drawStoneQuarry3D(node, pos, rad, tilePx, iso)
+        ResourceType.GOLD -> drawMineralMine3D(node, pos, rad, tilePx, Color(0xFFFFD54F), Color(0xFF6B5318), time)
+        ResourceType.IRON -> drawMineralMine3D(node, pos, rad, tilePx, Color(0xFFB0BEC5), Color(0xFF455A64), time)
+        ResourceType.COPPER -> drawMineralMine3D(node, pos, rad, tilePx, Color(0xFFDF824C), Color(0xFF5D3A24), time)
+        ResourceType.COAL -> drawMineralMine3D(node, pos, rad, tilePx, Color(0xFF4F4A46), Color(0xFF211E1B), time)
         ResourceType.FOOD -> {
-            drawCircle(Color(0xFF558B2F), radius = rad * 0.8f, center = pos)
-            drawCircle(BrightGold, radius = rad * 0.25f, center = Offset(pos.x - rad * 0.25f, pos.y - rad * 0.2f))
+            drawCastShadowOval3D(pos.x, pos.y + 3f, rad * 0.9f, rad * 0.4f)
+            drawSphere3D(Offset(pos.x, pos.y - rad * 0.28f), radius = rad * 0.72f, color = Color(0xFF558B2F))
+            drawSphere3D(Offset(pos.x - rad * 0.26f, pos.y - rad * 0.48f), radius = rad * 0.22f, color = BrightGold)
         }
     }
 
-    // Small level badge or infinite symbol on fixed/upgraded sites
     if (node.isFixedKingdomMine || node.level > 1) {
         val badge = if (node.isFixedKingdomMine) "∞ م${node.level}" else "م${node.level}"
         val bw = if (node.isFixedKingdomMine) 38f else 22f
         val bx = pos.x - bw * 0.5f
-        val by = pos.y + tilePx * 0.24f
+        val by = pos.y + tilePx * 0.14f
         drawRoundRect(Color(0xE81C1812), Offset(bx, by), Size(bw, 14f), CornerRadius(4f, 4f))
-        drawText(
-            textMeasurer = textMeasurer,
-            text = badge,
-            topLeft = Offset(bx + 4f, by + 1f),
-            style = TextStyle(color = if (node.isFixedKingdomMine) BrightGold else Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
-        )
+        drawText(textMeasurer, badge, Offset(bx + 4f, by + 1f), style = TextStyle(color = if (node.isFixedKingdomMine) BrightGold else Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold))
     }
 }
 
-private fun DrawScope.drawLayeredTree(
+private fun DrawScope.drawLayeredTree3D(
     node: ResourceNode,
     pos: Offset,
     tilePx: Float,
@@ -415,81 +425,59 @@ private fun DrawScope.drawLayeredTree(
     time: Float
 ) {
     if (node.isPlantedTree) {
-        // Fresh tilled soil mound under planted tree
-        drawOval(Color(0xFF6B4F2C).copy(alpha = 0.86f), Offset(pos.x - tilePx * 0.34f, pos.y + tilePx * 0.10f), Size(tilePx * 0.68f, tilePx * 0.26f))
-        drawOval(EmeraldPeace.copy(alpha = 0.50f), Offset(pos.x - tilePx * 0.36f, pos.y + tilePx * 0.08f), Size(tilePx * 0.72f, tilePx * 0.30f), style = Stroke(1.4f))
+        drawOval(Color(0xFF6B4F2C).copy(alpha = 0.88f), Offset(pos.x - tilePx * 0.34f, pos.y - tilePx * 0.08f), Size(tilePx * 0.68f, tilePx * 0.28f))
     }
 
     if (node.isDepleted || node.remaining <= 0) {
-        // Realistic cut wooden stump with concentric growth rings + tiny sapling sprout
-        drawOval(Color(0xFF4A311E), Offset(pos.x - tilePx * 0.18f, pos.y + tilePx * 0.04f), Size(tilePx * 0.36f, tilePx * 0.22f))
-        drawOval(Color(0xFFD2AC78), Offset(pos.x - tilePx * 0.14f, pos.y + tilePx * 0.05f), Size(tilePx * 0.28f, tilePx * 0.15f))
-        drawOval(Color(0xFF8C6239), Offset(pos.x - tilePx * 0.08f, pos.y + tilePx * 0.08f), Size(tilePx * 0.16f, tilePx * 0.08f), style = Stroke(1f))
+        drawCylinder3D(pos.x, pos.y + 4f, tilePx * 0.20f, tilePx * 0.15f, tilePx * 0.16f, bodyColor = Color(0xFF5D3C22), capColor = Color(0xFFD9B27D), drawShadow = true)
         if (node.regenerationTimerSec > 0f || node.isPlantedTree) {
-            // Tiny green regrowth sprout
-            drawLine(Color(0xFF43A047), Offset(pos.x + 3f, pos.y + 4f), Offset(pos.x + 6f, pos.y - tilePx * 0.18f), strokeWidth = 2.2f)
-            drawCircle(Color(0xFF66BB6A), radius = tilePx * 0.08f, center = Offset(pos.x + 7f, pos.y - tilePx * 0.20f))
+            drawLine(Color(0xFF43A047), Offset(pos.x + 3f, pos.y - 2f), Offset(pos.x + 6f, pos.y - tilePx * 0.24f), strokeWidth = 2.2f)
+            drawSphere3D(Offset(pos.x + 7f, pos.y - tilePx * 0.26f), radius = tilePx * 0.09f, color = Color(0xFF66BB6A))
         }
         return
     }
 
-    val sway = sin(time * 1.8f + hash) * tilePx * 0.025f
-    // Angled ground shadow
-    drawOval(Color(0x3D000000), Offset(pos.x - rad * 0.4f, pos.y + rad * 0.16f), Size(rad * 1.45f, rad * 0.72f))
-
-    // Gnarled wooden trunk + short branching roots
-    val trunkW = (tilePx * 0.15f).coerceAtLeast(4f)
-    drawRect(Color(0xFF5A3B23), Offset(pos.x - trunkW * 0.5f, pos.y - rad * 0.10f), Size(trunkW, rad * 0.85f))
-    drawLine(Color(0xFF3E2614), Offset(pos.x - trunkW * 0.4f, pos.y + rad * 0.05f), Offset(pos.x - rad * 0.35f, pos.y - rad * 0.25f), strokeWidth = 2.2f)
-    drawLine(Color(0xFF3E2614), Offset(pos.x + trunkW * 0.4f, pos.y + rad * 0.05f), Offset(pos.x + rad * 0.32f, pos.y - rad * 0.22f), strokeWidth = 2.2f)
+    val sway = sin(time * 1.7f + hash) * tilePx * 0.028f
+    val baseY = pos.y + 4f
+    drawCastShadowOval3D(pos.x, baseY, rad * 1.02f, rad * 0.42f, offsetX = rad * 0.64f, offsetY = rad * 0.06f, alpha = 0.38f)
+    drawCylinder3D(pos.x, baseY, (tilePx * 0.12f).coerceAtLeast(3.5f), (tilePx * 0.08f).coerceAtLeast(2.5f), rad * 0.96f, bodyColor = Color(0xFF634024), capColor = Color(0xFF4A2E18), drawShadow = false)
 
     val isConifer = hash % 3 == 0 && !node.isPlantedTree
     if (isConifer) {
-        // Layered pine / cypress silhouette
-        val dark = Color(0xFF1D4D23)
-        val mid = Color(0xFF2B6E33)
-        val light = Color(0xFF439148)
+        val tones = listOf(Color(0xFF1E5225), Color(0xFF2B6F33), Color(0xFF3E8E45))
         for (tier in 0..2) {
-            val ty = pos.y - rad * (0.10f + tier * 0.36f)
-            val tw = rad * (1.02f - tier * 0.22f)
-            val th = rad * 0.72f
-            val path = Path().apply {
-                moveTo(pos.x - tw + sway * tier, ty + th * 0.35f)
-                lineTo(pos.x + sway * (tier + 1), ty - th * 0.65f)
-                lineTo(pos.x + tw + sway * tier, ty + th * 0.35f)
-                close()
-            }
-            drawPath(path, color = if (tier == 0) dark else if (tier == 1) mid else light)
-            drawPath(path, color = Color(0xFF143518), style = Stroke(1.0f))
+            val tierY = baseY - rad * (0.50f + tier * 0.46f)
+            val tierR = rad * (0.96f - tier * 0.22f)
+            val tierH = rad * (0.90f - tier * 0.08f)
+            drawCone3D(pos.x + sway * (tier + 0.5f), tierY, tierR, tierH, tones[tier], Color(0xFF112E15), ryRatio = 0.34f)
         }
     } else {
-        // Lush broad-leaf oak/olive tree with 3-tier shaded foliage clusters
-        val dark = if (node.isPlantedTree) Color(0xFF237032) else Color(0xFF1E5221)
-        val mid = if (node.isPlantedTree) Color(0xFF36A34B) else Color(0xFF2E7831)
-        val light = if (node.isPlantedTree) Color(0xFF66CE73) else Color(0xFF53A348)
-        drawCircle(dark, radius = rad * 0.86f, center = Offset(pos.x + rad * 0.14f + sway * 0.5f, pos.y - rad * 0.22f))
-        drawCircle(mid, radius = rad * 0.78f, center = Offset(pos.x - rad * 0.16f + sway, pos.y - rad * 0.42f))
-        drawCircle(light, radius = rad * 0.48f, center = Offset(pos.x - rad * 0.26f + sway, pos.y - rad * 0.60f))
-        drawCircle(Color(0xFF153B17), radius = rad * 0.86f, center = Offset(pos.x + rad * 0.14f + sway * 0.5f, pos.y - rad * 0.22f), style = Stroke(1.0f))
+        val deep = if (node.isPlantedTree) Color(0xFF1E632B) else Color(0xFF1B4B1F)
+        val mid = if (node.isPlantedTree) Color(0xFF319A45) else Color(0xFF2C7630)
+        val crown = if (node.isPlantedTree) Color(0xFF64D072) else Color(0xFF56AA4B)
+        drawSphere3D(Offset(pos.x + rad * 0.22f + sway * 0.4f, baseY - rad * 0.96f), radius = rad * 0.68f, color = deep, outlineColor = Color(0xFF123015), highlightAmount = 0.14f)
+        drawSphere3D(Offset(pos.x - rad * 0.32f + sway * 0.7f, baseY - rad * 1.10f), radius = rad * 0.58f, color = mid, outlineColor = Color(0xFF143517), highlightAmount = 0.30f)
+        drawSphere3D(Offset(pos.x + rad * 0.06f + sway * 0.8f, baseY - rad * 1.28f), radius = rad * 0.66f, color = mid, highlightAmount = 0.36f)
+        drawSphere3D(Offset(pos.x - rad * 0.18f + sway, baseY - rad * 1.54f), radius = rad * 0.46f, color = crown, highlightAmount = 0.48f)
     }
 }
 
-private fun DrawScope.drawStoneQuarry(node: ResourceNode, pos: Offset, rad: Float, tilePx: Float) {
+private fun DrawScope.drawStoneQuarry3D(node: ResourceNode, pos: Offset, rad: Float, tilePx: Float, iso: IsoProjector?) {
     val alpha = if (node.isDepleted || node.remaining <= 0) 0.40f else 1f
-    drawOval(Color(0x36000000), Offset(pos.x - rad * 0.9f, pos.y + rad * 0.18f), Size(rad * 1.9f, rad * 0.75f))
-    // Multi-layered stepped stone boulders
-    drawRoundRect(StoneMasonryDark.copy(alpha = alpha), Offset(pos.x - rad * 0.92f, pos.y - rad * 0.35f), Size(rad * 1.84f, rad * 0.92f), CornerRadius(rad * 0.32f, rad * 0.32f))
-    drawRoundRect(Color(0xFFCAC7BE).copy(alpha = alpha), Offset(pos.x - rad * 0.72f, pos.y - rad * 0.68f), Size(rad * 1.24f, rad * 0.76f), CornerRadius(rad * 0.28f, rad * 0.28f))
-    drawRoundRect(Color(0xFF2B2722).copy(alpha = alpha), Offset(pos.x - rad * 0.72f, pos.y - rad * 0.68f), Size(rad * 1.24f, rad * 0.76f), CornerRadius(rad * 0.28f, rad * 0.28f), style = Stroke(1.3f))
-    // Quarry beam frame on fixed mine
+    if (iso != null) {
+        val x = node.tileX.toFloat()
+        val y = node.tileY.toFloat()
+        drawIsoBox3D(iso, x + 0.12f, y + 0.12f, x + 0.88f, y + 0.88f, 0.05f, 0.42f, StoneMasonryDark, topColor = Color(0xFFB5B2A8), alpha = alpha, masonryCourses = 2)
+        drawIsoBox3D(iso, x + 0.24f, y + 0.24f, x + 0.72f, y + 0.72f, 0.47f, 0.36f, Color(0xFFCCC9C0), topColor = Color(0xFFE4E1D9), alpha = alpha, drawShadow = false)
+    } else {
+        drawExtrudedBox3D(pos.x - rad * 0.8f, pos.y - rad * 0.2f, rad * 1.6f, rad * 0.5f, rad * 0.5f, StoneMasonryDark, alpha = alpha)
+    }
     if (node.isFixedKingdomMine) {
-        drawLine(Color(0xFF6E4A2E), Offset(pos.x - tilePx * 0.32f, pos.y + tilePx * 0.2f), Offset(pos.x - tilePx * 0.32f, pos.y - tilePx * 0.32f), strokeWidth = 3f)
-        drawLine(Color(0xFF6E4A2E), Offset(pos.x + tilePx * 0.32f, pos.y + tilePx * 0.2f), Offset(pos.x + tilePx * 0.32f, pos.y - tilePx * 0.32f), strokeWidth = 3f)
-        drawLine(Color(0xFF8C6239), Offset(pos.x - tilePx * 0.38f, pos.y - tilePx * 0.32f), Offset(pos.x + tilePx * 0.38f, pos.y - tilePx * 0.32f), strokeWidth = 3.5f)
+        drawMineTimberFrame3D(pos.x, pos.y + 4f, tilePx, showLantern = false)
     }
 }
 
-private fun DrawScope.drawMineralMine(
+private fun DrawScope.drawMineralMine3D(
     node: ResourceNode,
     pos: Offset,
     rad: Float,
@@ -499,32 +487,37 @@ private fun DrawScope.drawMineralMine(
     time: Float
 ) {
     val alpha = if (node.isDepleted || node.remaining <= 0) 0.40f else 1f
-    drawOval(Color(0x40000000), Offset(pos.x - rad * 0.9f, pos.y + rad * 0.20f), Size(rad * 1.9f, rad * 0.75f))
+    val baseY = pos.y + 6f
+    drawCastShadowOval3D(pos.x, baseY, rad * 1.05f, rad * 0.42f, offsetX = rad * 0.48f, offsetY = rad * 0.08f, alpha = 0.38f * alpha)
 
-    // Rock mound
-    val rock = Path().apply {
-        moveTo(pos.x - rad * 0.96f, pos.y + rad * 0.46f)
-        lineTo(pos.x - rad * 0.56f, pos.y - rad * 0.62f)
-        lineTo(pos.x + rad * 0.24f, pos.y - rad * 0.78f)
-        lineTo(pos.x + rad * 0.96f, pos.y + rad * 0.46f)
-        close()
-    }
-    drawPath(rock, color = rockDark.copy(alpha = alpha))
-    drawPath(rock, color = Color(0xFF1F1A14).copy(alpha = alpha), style = Stroke(1.4f))
+    val peak = Offset(pos.x - rad * 0.10f, baseY - rad * 1.48f)
+    val nwSlope = Path().apply { moveTo(pos.x - rad * 0.96f, baseY); lineTo(pos.x - rad * 0.62f, baseY - rad * 0.94f); lineTo(peak.x, peak.y); lineTo(pos.x + rad * 0.14f, baseY + rad * 0.06f); close() }
+    val seSlope = Path().apply { moveTo(peak.x, peak.y); lineTo(pos.x + rad * 0.62f, baseY - rad * 0.88f); lineTo(pos.x + rad * 0.98f, baseY); lineTo(pos.x + rad * 0.14f, baseY + rad * 0.06f); close() }
+    drawPath(nwSlope, color = Light3D.sunlit(rockDark, 0.24f).copy(alpha = alpha))
+    drawPath(seSlope, color = Light3D.crevice(rockDark, 0.34f).copy(alpha = alpha))
+    drawPath(nwSlope, color = Color(0xFF1F1A14).copy(alpha = 0.65f * alpha), style = Stroke(1.2f))
+    drawPath(seSlope, color = Color(0xFF1F1A14).copy(alpha = 0.65f * alpha), style = Stroke(1.2f))
 
-    // Gleaming mineral veins embedded in the rock face
-    val glint = 0.72f + sin(time * 2.8f + pos.x * 0.05f) * 0.22f
-    drawCircle(veinColor.copy(alpha = alpha * glint), radius = rad * 0.28f, center = Offset(pos.x - rad * 0.30f, pos.y - rad * 0.16f))
-    drawCircle(veinColor.copy(alpha = alpha), radius = rad * 0.22f, center = Offset(pos.x + rad * 0.30f, pos.y - rad * 0.08f))
-    drawCircle(veinColor.copy(alpha = alpha * glint), radius = rad * 0.18f, center = Offset(pos.x, pos.y - rad * 0.42f))
-
-    // Timber mine-shaft arch & hanging lantern for fixed kingdom mines
     if (node.isFixedKingdomMine) {
-        val arch = Color(0xFF6E4A2E)
-        drawLine(arch, Offset(pos.x - tilePx * 0.28f, pos.y + tilePx * 0.22f), Offset(pos.x - tilePx * 0.28f, pos.y - tilePx * 0.22f), strokeWidth = 3.2f)
-        drawLine(arch, Offset(pos.x + tilePx * 0.28f, pos.y + tilePx * 0.22f), Offset(pos.x + tilePx * 0.28f, pos.y - tilePx * 0.22f), strokeWidth = 3.2f)
-        drawLine(arch, Offset(pos.x - tilePx * 0.34f, pos.y - tilePx * 0.22f), Offset(pos.x + tilePx * 0.34f, pos.y - tilePx * 0.22f), strokeWidth = 3.6f)
-        // Warm mine lantern
-        drawCircle(BrightGold.copy(alpha = 0.9f), radius = tilePx * 0.08f, center = Offset(pos.x, pos.y - tilePx * 0.14f))
+        drawRoundRect(Color(0xFF0E0B08), Offset(pos.x - tilePx * 0.22f, baseY - tilePx * 0.46f), Size(tilePx * 0.44f, tilePx * 0.44f), CornerRadius(tilePx * 0.14f, tilePx * 0.14f))
+        drawMineTimberFrame3D(pos.x, baseY, tilePx, showLantern = true)
+    }
+
+    val glint = 0.72f + sin(time * 2.8f + pos.x * 0.05f) * 0.25f
+    drawSphere3D(Offset(pos.x - rad * 0.38f, baseY - rad * 0.66f), radius = rad * 0.22f, color = veinColor, alpha = alpha * glint, highlightAmount = 0.68f)
+    drawSphere3D(Offset(pos.x + rad * 0.36f, baseY - rad * 0.52f), radius = rad * 0.18f, color = veinColor, alpha = alpha, highlightAmount = 0.56f)
+    drawSphere3D(Offset(pos.x - rad * 0.06f, baseY - rad * 1.08f), radius = rad * 0.15f, color = veinColor, alpha = alpha * glint, highlightAmount = 0.70f)
+}
+
+private fun DrawScope.drawMineTimberFrame3D(cx: Float, baseY: Float, tilePx: Float, showLantern: Boolean) {
+    val postW = (tilePx * 0.11f).coerceAtLeast(3.5f)
+    val postH = tilePx * 0.48f
+    drawExtrudedBox3D(cx - tilePx * 0.30f, baseY - postW * 0.4f, postW, postW * 0.4f, postH, Color(0xFF6E4A2E), sideDepth = 2.5f)
+    drawExtrudedBox3D(cx + tilePx * 0.20f, baseY - postW * 0.4f, postW, postW * 0.4f, postH, Color(0xFF6E4A2E), sideDepth = 2.5f)
+    drawExtrudedBox3D(cx - tilePx * 0.34f, baseY - postH, tilePx * 0.68f, postW * 0.5f, postW * 0.9f, Color(0xFF8C6239), sideDepth = 3.0f)
+    if (showLantern) {
+        val ly = baseY - postH * 0.72f
+        drawCircle(Brush.radialGradient(listOf(Color(0xBBFFD54F), Color.Transparent), Offset(cx, ly), tilePx * 0.32f), radius = tilePx * 0.32f, center = Offset(cx, ly))
+        drawSphere3D(Offset(cx, ly), radius = tilePx * 0.075f, color = BrightGold, highlightAmount = 0.8f)
     }
 }
