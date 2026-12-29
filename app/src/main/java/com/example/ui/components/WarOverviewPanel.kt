@@ -244,7 +244,12 @@ fun WarOverviewPanel(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Surface(color = kCol, shape = RoundedCornerShape(4.dp), modifier = Modifier.size(14.dp)) {}
-                                Text(profile.nameAr, style = MaterialTheme.typography.labelLarge, color = kGlow, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${profile.nameAr} • ${profile.personality.labelAr}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = kGlow,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                             Surface(
                                 color = stanceColor.copy(alpha = 0.2f),

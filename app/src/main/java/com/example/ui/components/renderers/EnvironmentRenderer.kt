@@ -134,8 +134,8 @@ fun DrawScope.drawIsoTerrainTile(
         }
     }
 
-    // Seamless overlapping diamond top cap (eliminates hairline tile grid seams!)
-    drawIsoQuad(iso, x0, y0, x1, y1, elev, topColor, expandPx = 1.15f)
+    // Seamless overlapping diamond top cap (eliminates all tile grid seams completely)
+    drawIsoQuad(iso, x0, y0, x1, y1, elev, topColor, expandPx = 1.6f)
 
     // Back-edge recessed shadow inside water trenches along N/W borders
     if (tile.isWater()) {
@@ -190,9 +190,102 @@ fun DrawScope.drawIsoTerrainTile(
             drawLine(Color(0x4535250F), g0, g1, strokeWidth = 1.6f)
         }
         TerrainType.ROCKY -> {
-            drawIsoBox3D(iso, tx + 0.25f, ty + 0.25f, tx + 0.56f, ty + 0.56f, elev, 0.18f, Color(0xFF8A857A), drawShadow = true, strokeWidth = 0.8f)
+            drawVariedRocks3D(iso, tx, ty, elev, hash)
         }
         else -> Unit
+    }
+}
+
+/**
+ * Draws organic, varied rock formations (angular crags, weathered boulders, flat flagstones,
+ * and scattered pebbles) on rocky terrain instead of uniform repeating cubes.
+ */
+private fun DrawScope.drawVariedRocks3D(
+    iso: IsoProjector,
+    tx: Int,
+    ty: Int,
+    elev: Float,
+    hash: Int
+) {
+    val hash2 = ((tx * 19349663) xor (ty * 83492791)) and 0xFF
+    val hash3 = ((tx * 83492791) xor (ty * 2971215073L).toInt()) and 0xFF
+    val tilePx = iso.tilePx
+    val stoneTones = listOf(Color(0xFF8C867A), Color(0xFF7D7B74), Color(0xFF968E7F), Color(0xFF6F6C65))
+
+    // Leave some tiles nearly bare with only tiny pebbles so terrain feels natural, not repetitive
+    val mode = hash % 5
+    if (mode == 0) return
+
+    val baseCx = tx + 0.25f + (hash2 / 255f) * 0.50f
+    val baseCy = ty + 0.25f + (hash3 / 255f) * 0.50f
+    val p = iso.project(baseCx, baseCy, elev)
+    val stone = stoneTones[hash % stoneTones.size]
+
+    when (mode) {
+        1 -> {
+            // Irregular angular faceted boulder + tiny side stone
+            val rx = tilePx * (0.14f + (hash2 / 255f) * 0.14f)
+            val h = rx * (0.95f + (hash3 / 255f) * 0.55f)
+            drawCastShadowOval3D(p.x, p.y + 2f, rx * 1.15f, rx * 0.45f, offsetX = rx * 0.45f, alpha = 0.34f)
+            val leftFace = Path().apply {
+                moveTo(p.x - rx, p.y)
+                lineTo(p.x - rx * 0.55f, p.y - h * 0.78f)
+                lineTo(p.x + rx * 0.05f, p.y - h)
+                lineTo(p.x + rx * 0.18f, p.y + rx * 0.20f)
+                close()
+            }
+            val rightFace = Path().apply {
+                moveTo(p.x + rx * 0.05f, p.y - h)
+                lineTo(p.x + rx * 0.72f, p.y - h * 0.56f)
+                lineTo(p.x + rx * 1.02f, p.y)
+                lineTo(p.x + rx * 0.18f, p.y + rx * 0.20f)
+                close()
+            }
+            drawPath(leftFace, color = Light3D.sunlit(stone, 0.20f))
+            drawPath(rightFace, color = Light3D.shaded(stone, 0.34f))
+            drawLine(Light3D.sunlit(stone, 0.44f), Offset(p.x + rx * 0.05f, p.y - h), Offset(p.x + rx * 0.18f, p.y + rx * 0.20f), strokeWidth = 0.9f)
+        }
+        2 -> {
+            // Flat layered natural flagstone slab
+            val rx = tilePx * (0.18f + (hash3 / 255f) * 0.14f)
+            val ry = rx * 0.42f
+            drawCastShadowOval3D(p.x, p.y + 2.5f, rx * 1.08f, ry * 1.05f, offsetX = rx * 0.22f, alpha = 0.28f)
+            drawOval(Light3D.shaded(stone, 0.28f), Offset(p.x - rx, p.y - ry + 2.5f), Size(rx * 2f, ry * 2f))
+            drawOval(Light3D.sunlit(stone, 0.16f), Offset(p.x - rx, p.y - ry), Size(rx * 2f, ry * 1.9f))
+        }
+        3 -> {
+            // Weathered rounded stone cluster (2-3 varied pebbles)
+            val count = 2 + (hash2 % 2)
+            for (k in 0 until count) {
+                val ox = (((hash + k * 73) % 100) / 100f - 0.5f) * tilePx * 0.55f
+                val oy = (((hash2 + k * 41) % 100) / 100f - 0.5f) * tilePx * 0.28f
+                val r = tilePx * (0.06f + ((hash3 + k * 29) % 100) / 100f * 0.09f)
+                val sc = Offset(p.x + ox, p.y + oy)
+                drawCastShadowOval3D(sc.x, sc.y + r * 0.35f, r * 1.1f, r * 0.48f, offsetX = r * 0.4f, alpha = 0.30f)
+                drawSphere3D(Offset(sc.x, sc.y - r * 0.35f), radius = r, color = stoneTones[(hash + k) % stoneTones.size], highlightAmount = 0.34f)
+            }
+        }
+        else -> {
+            // Low slanted rock outcrop wedge
+            val rx = tilePx * (0.12f + (hash2 / 255f) * 0.12f)
+            val ry = rx * 0.75f
+            drawCastShadowOval3D(p.x, p.y + 1.5f, rx * 1.1f, rx * 0.42f, offsetX = rx * 0.35f, alpha = 0.30f)
+            val slope = Path().apply {
+                moveTo(p.x - rx * 1.05f, p.y)
+                lineTo(p.x - rx * 0.22f, p.y - ry)
+                lineTo(p.x + rx * 0.90f, p.y - ry * 0.28f)
+                lineTo(p.x + rx * 0.45f, p.y + rx * 0.22f)
+                close()
+            }
+            drawPath(slope, color = Light3D.sunlit(stone, 0.12f))
+            val shadowSide = Path().apply {
+                moveTo(p.x - rx * 0.22f, p.y - ry)
+                lineTo(p.x + rx * 0.90f, p.y - ry * 0.28f)
+                lineTo(p.x + rx * 0.45f, p.y + rx * 0.22f)
+                close()
+            }
+            drawPath(shadowSide, color = Light3D.shaded(stone, 0.36f))
+        }
     }
 }
 

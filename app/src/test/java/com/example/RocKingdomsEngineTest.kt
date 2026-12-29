@@ -13,6 +13,7 @@ import com.example.game.model.UnitEntity
 import com.example.game.model.UnitType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -1882,6 +1883,266 @@ class RocKingdomsEngineTest {
             saveSrc.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.warPhase,
             restored.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.warPhase
         )
+    }
+
+    @Test
+    fun farmFreesAssignmentWhenWorkerLeavesAndAcceptsNewWorker() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 8080L)
+        val home = state.playerKingdom.territory
+
+        val farm = com.example.game.model.Building(
+            id = "farm_reassign_test",
+            faction = Faction.PLAYER,
+            type = BuildingType.FARM,
+            tileX = home.centerX.toInt() + 2,
+            tileY = home.centerY.toInt() + 2,
+            sizeTiles = 2,
+            hp = 180f,
+            maxHp = 180f,
+            buildProgress = 1f,
+            isComplete = true,
+            farmState = com.example.game.model.FarmState(stage = CropStage.EMPTY)
+        )
+        val w1 = UnitEntity("w_farm_1", Faction.PLAYER, UnitType.WORKER, farm.centerX, farm.centerY, 65f, 65f, activity = UnitActivity.IDLE)
+        val w2 = UnitEntity("w_farm_2", Faction.PLAYER, UnitType.WORKER, farm.centerX + 1f, farm.centerY, 65f, 65f, activity = UnitActivity.IDLE)
+        state = state.copy(buildings = state.buildings + farm, units = listOf(w1, w2))
+
+        // 1. Assign first worker -> farm is reserved for w1
+        state = wm.agricultureManager.assignWorkerToFarm(state, w1.id, farm.id)
+        assertEquals(w1.id, state.buildings.first { it.id == farm.id }.farmState?.assignedWorkerId)
+
+        // 2. While returning harvest for this same farm, assignment stays intact
+        val returningState = state.copy(
+            units = state.units.map {
+                if (it.id == w1.id) it.copy(activity = UnitActivity.RETURNING_RESOURCE, targetEntityId = farm.id) else it
+            }
+        )
+        val afterReturnTick = wm.agricultureManager.updateFarms(returningState, 0.2f)
+        assertEquals(w1.id, afterReturnTick.buildings.first { it.id == farm.id }.farmState?.assignedWorkerId)
+
+        // 3. First worker switches activity away from farming while standing on an EMPTY farm
+        //    -> farm is freed and worker cannot plant
+        val movedAwayState = state.copy(
+            units = state.units.map {
+                if (it.id == w1.id) it.copy(activity = UnitActivity.GATHERING, targetEntityId = "some_tree") else it
+            }
+        )
+        state = wm.agricultureManager.updateFarms(movedAwayState, 0.5f)
+        val freedEmptyFarm = state.buildings.first { it.id == farm.id }.farmState!!
+        assertNull(freedEmptyFarm.assignedWorkerId)
+        assertEquals(CropStage.EMPTY, freedEmptyFarm.stage)
+
+        // 4. First worker keeps FARMING activity but targets another farm while standing on a READY_TO_HARVEST farm
+        //    -> farm is freed and worker cannot harvest
+        val readyFarmState = wm.agricultureManager.assignWorkerToFarm(state, w1.id, farm.id).let { assigned ->
+            assigned.copy(
+                buildings = assigned.buildings.map { b ->
+                    if (b.id == farm.id) b.copy(farmState = b.farmState!!.copy(stage = CropStage.READY_TO_HARVEST, progress = 1f))
+                    else b
+                },
+                units = assigned.units.map { u ->
+                    if (u.id == w1.id) u.copy(activity = UnitActivity.FARMING, targetEntityId = "other_farm", carryingAmount = 0)
+                    else u
+                }
+            )
+        }
+        val afterTargetChange = wm.agricultureManager.updateFarms(readyFarmState, 0.5f)
+        val freedReadyFarm = afterTargetChange.buildings.first { it.id == farm.id }.farmState!!
+        assertNull(freedReadyFarm.assignedWorkerId)
+        assertEquals(CropStage.READY_TO_HARVEST, freedReadyFarm.stage)
+        assertEquals(0, freedReadyFarm.cyclesCompleted)
+        assertEquals(0, afterTargetChange.units.first { it.id == w1.id }.carryingAmount)
+
+        // 5. Another idle worker can now be assigned to the freed farm
+        state = wm.agricultureManager.autoAssignIdleWorkerToUnmannedFarm(afterTargetChange, Faction.PLAYER)
+        assertEquals(w2.id, state.buildings.first { it.id == farm.id }.farmState?.assignedWorkerId)
+        assertEquals(UnitActivity.FARMING, state.units.first { it.id == w2.id }.activity)
+        assertEquals(farm.id, state.units.first { it.id == w2.id }.targetEntityId)
+    }
+
+    @Test
+    fun autoWorkAssignsIdleWorkersToLowestResourceAndRespectsToggleAndManualStop() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 9090L)
+        val home = state.playerKingdom.territory
+
+        val w1 = UnitEntity("auto_w1", Faction.PLAYER, UnitType.WORKER, home.centerX + 1f, home.centerY + 1f, 65f, 65f, activity = UnitActivity.IDLE)
+        val w2 = UnitEntity("auto_w2", Faction.PLAYER, UnitType.WORKER, home.centerX + 1.5f, home.centerY + 1f, 65f, 65f, activity = UnitActivity.IDLE)
+        val stoneNode = com.example.game.model.ResourceNode(
+            id = "auto_stone_node",
+            type = com.example.game.model.ResourceType.STONE,
+            tileX = home.centerX.toInt() + 2,
+            tileY = home.centerY.toInt(),
+            remaining = 500,
+            maxAmount = 500
+        )
+        val woodNode = com.example.game.model.ResourceNode(
+            id = "auto_wood_node",
+            type = com.example.game.model.ResourceType.WOOD,
+            tileX = home.centerX.toInt() - 2,
+            tileY = home.centerY.toInt(),
+            remaining = 500,
+            maxAmount = 500
+        )
+
+        state = state.copy(
+            playerKingdom = state.playerKingdom.copy(
+                resources = com.example.game.model.ResourceAmounts(
+                    food = 400, wood = 400, stone = 5, iron = 400, gold = 400, copper = 400, coal = 400
+                )
+            ),
+            units = listOf(w1, w2),
+            resourceNodes = listOf(stoneNode, woodNode),
+            autoWorkEnabled = true
+        )
+
+        // Manually stop w2 -> auto-work must NOT override it
+        state = wm.unitManager.issueStopOrder(state, setOf(w2.id))
+        assertTrue(state.units.first { it.id == w2.id }.manuallyStopped)
+
+        // Auto-work assigns w1 to lowest resource (STONE), leaves manually stopped w2 idle
+        val assigned = wm.workerAutomationManager.assignIdleWorkersByLowestResource(state, wm.chunkManager)
+        val afterW1 = assigned.units.first { it.id == w1.id }
+        val afterW2 = assigned.units.first { it.id == w2.id }
+        assertEquals(UnitActivity.GATHERING, afterW1.activity)
+        assertEquals(stoneNode.id, afterW1.targetEntityId)
+        assertEquals(UnitActivity.IDLE, afterW2.activity)
+
+        // Disabling autoWorkEnabled prevents any idle worker from being assigned
+        val disabledState = state.copy(autoWorkEnabled = false)
+        val afterDisabled = wm.workerAutomationManager.assignIdleWorkersByLowestResource(disabledState, wm.chunkManager)
+        assertEquals(UnitActivity.IDLE, afterDisabled.units.first { it.id == w1.id }.activity)
+
+        // Issuing a manual gather order clears manuallyStopped
+        val manualMove = wm.unitManager.issueGatherOrder(assigned, setOf(w2.id), woodNode.id)
+        assertFalse(manualMove.units.first { it.id == w2.id }.manuallyStopped)
+        assertEquals(UnitActivity.GATHERING, manualMove.units.first { it.id == w2.id }.activity)
+    }
+
+    @Test
+    fun combatAlertsMainKingdomAttackAndArmyGroupsPersistInSave() {
+        val wm = WorldManager()
+        var state = wm.createNewGame(seed = 9191L)
+        val playerTC = state.buildings.first { it.faction == Faction.PLAYER && it.type == BuildingType.TOWN_CENTER }
+
+        val pInf = UnitEntity("grp_inf_1", Faction.PLAYER, UnitType.INFANTRY, playerTC.centerX + 5f, playerTC.centerY, 135f, 135f)
+        val enemyAttacker = UnitEntity(
+            "raid_e1",
+            Faction.ENEMY,
+            UnitType.INFANTRY,
+            playerTC.centerX + 1.4f,
+            playerTC.centerY,
+            135f,
+            135f,
+            activity = UnitActivity.ATTACKING,
+            targetEntityId = playerTC.id,
+            targetX = playerTC.centerX,
+            targetY = playerTC.centerY,
+            ownerKingdomId = com.example.game.model.MAIN_ENEMY_KINGDOM_ID
+        )
+        state = state.copy(
+            units = listOf(pInf, enemyAttacker),
+            armyGroups = listOf(com.example.game.model.ArmyGroup(slot = 1, unitIds = listOf(pInf.id))),
+            autoWorkEnabled = false
+        )
+        state = wm.declareWarAgainst(state, Faction.ENEMY)
+        state = wm.combatManager.updateCombat(state, 0.25f)
+
+        // Enemy hitting player main kingdom emits an active attack alert with exact coordinates
+        val attackAlert = state.warAlerts.firstOrNull {
+            it.type == com.example.game.model.WarAlertType.SETTLEMENT_UNDER_ATTACK && it.isActive
+        }
+        assertTrue(attackAlert != null)
+        assertEquals(playerTC.centerX, attackAlert!!.worldX, 0.5f)
+        assertEquals(playerTC.centerY, attackAlert.worldY, 0.5f)
+
+        // Army groups and autoWorkEnabled persist through Moshi JSON round-trip
+        val moshi = com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+        val adapter = moshi.adapter(com.example.game.model.GameState::class.java)
+        val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(state)))!!
+        assertFalse(restored.autoWorkEnabled)
+        assertEquals(1, restored.armyGroups.size)
+        assertEquals(listOf(pInf.id), restored.armyGroups.first().unitIds)
+    }
+
+    @Test
+    fun enemyPersonalitiesDriveReserveRetreatDifficultyScalingAndPersist() {
+        val wm = WorldManager()
+        val easy = wm.createNewGame(seed = 5050L, difficulty = com.example.game.model.GameDifficulty.EASY)
+        val normal = wm.createNewGame(seed = 5050L, difficulty = com.example.game.model.GameDifficulty.NORMAL)
+        val hard = wm.createNewGame(seed = 5050L, difficulty = com.example.game.model.GameDifficulty.HARD)
+
+        // 1. All three personalities are assigned to the three enemy kingdoms
+        val crimson = normal.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!
+        val amber = normal.enemyProfile("kingdom_amber")!!
+        val violet = normal.enemyProfile("kingdom_violet")!!
+        assertEquals(com.example.game.model.EnemyPersonality.AGGRESSIVE, crimson.personality)
+        assertEquals(com.example.game.model.EnemyPersonality.MERCHANT, amber.personality)
+        assertEquals(com.example.game.model.EnemyPersonality.DEFENSIVE, violet.personality)
+
+        // 2. Attack timers scale strictly with difficulty (no cheating across difficulty levels)
+        val easyCrimson = easy.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!
+        val hardCrimson = hard.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!
+        assertTrue(easyCrimson.nextAttackAt > crimson.nextAttackAt)
+        assertTrue(crimson.nextAttackAt > hardCrimson.nextAttackAt)
+
+        // 3. Defensive kingdom retreats at 40% losses (threshold 38%) while Aggressive keeps fighting (threshold 62%)
+        val playerStl = com.example.game.model.Settlement(
+            id = "p_stl_phase3",
+            nameAr = "مستوطنة اختبار",
+            faction = Faction.PLAYER,
+            ownerKingdomId = com.example.game.model.PLAYER_KINGDOM_ID,
+            baseTerritory = com.example.game.model.Territory(35f, 35f, 8f, isSquare = true)
+        )
+        val violetSurvivors = (1..3).map {
+            UnitEntity("v_att_$it", Faction.ENEMY, UnitType.INFANTRY, 35f, 35f, 135f, 135f, ownerKingdomId = "kingdom_violet")
+        }
+        val crimsonSurvivors = (1..3).map {
+            UnitEntity("c_att_$it", Faction.ENEMY, UnitType.INFANTRY, 35f, 35f, 135f, 135f, ownerKingdomId = com.example.game.model.MAIN_ENEMY_KINGDOM_ID)
+        }
+        var warState = normal.copy(
+            playerKingdom = normal.playerKingdom.copy(settlements = listOf(playerStl)),
+            units = violetSurvivors + crimsonSurvivors,
+            enemyKingdomProfiles = normal.enemyKingdomProfiles.map { p ->
+                when (p.id) {
+                    "kingdom_violet" -> p.copy(
+                        warPhase = com.example.game.model.WarPhase.ATTACK,
+                        initialWaveSize = 5, // 2/5 = 40% losses -> exceeds DEFENSIVE 38%
+                        activeAttackerIds = violetSurvivors.map { it.id },
+                        targetSettlementId = playerStl.id,
+                        targetKingdomId = com.example.game.model.PLAYER_KINGDOM_ID
+                    )
+                    com.example.game.model.MAIN_ENEMY_KINGDOM_ID -> p.copy(
+                        warPhase = com.example.game.model.WarPhase.ATTACK,
+                        initialWaveSize = 5, // 2/5 = 40% losses -> below AGGRESSIVE 62%
+                        activeAttackerIds = crimsonSurvivors.map { it.id },
+                        targetSettlementId = playerStl.id,
+                        targetKingdomId = com.example.game.model.PLAYER_KINGDOM_ID
+                    )
+                    else -> p
+                }
+            }
+        )
+        warState = wm.diplomacyManager.declareWar(warState, "kingdom_violet", com.example.game.model.PLAYER_KINGDOM_ID)
+        warState = wm.diplomacyManager.declareWar(warState, com.example.game.model.MAIN_ENEMY_KINGDOM_ID, com.example.game.model.PLAYER_KINGDOM_ID)
+        warState = wm.aiManager.advanceWarPhase(warState, "kingdom_violet")
+        warState = wm.aiManager.advanceWarPhase(warState, com.example.game.model.MAIN_ENEMY_KINGDOM_ID)
+
+        assertEquals(com.example.game.model.WarPhase.RETREAT, warState.enemyProfile("kingdom_violet")!!.warPhase)
+        assertEquals(com.example.game.model.WarPhase.ATTACK, warState.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.warPhase)
+
+        // 4. Personalities persist through Moshi JSON round-trip
+        val moshi = com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+        val adapter = moshi.adapter(com.example.game.model.GameState::class.java)
+        val restored = adapter.fromJson(adapter.toJson(wm.exportForSave(warState)))!!
+        assertEquals(com.example.game.model.EnemyPersonality.DEFENSIVE, restored.enemyProfile("kingdom_violet")!!.personality)
+        assertEquals(com.example.game.model.EnemyPersonality.MERCHANT, restored.enemyProfile("kingdom_amber")!!.personality)
+        assertEquals(com.example.game.model.EnemyPersonality.AGGRESSIVE, restored.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.personality)
     }
 }
 

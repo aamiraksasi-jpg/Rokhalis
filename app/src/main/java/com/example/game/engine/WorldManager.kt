@@ -31,6 +31,12 @@ class WorldManager {
     val combatManager = CombatManager(peaceWarManager, diplomacyManager, warIntelligenceManager)
     val deploymentManager = DeploymentManager(peaceWarManager, territoryManager)
     val researchManager = ResearchManager(resourceManager)
+    val workerAutomationManager = WorkerAutomationManager(
+        resourceManager = resourceManager,
+        agricultureManager = agricultureManager,
+        territoryManager = territoryManager,
+        unitManager = unitManager
+    )
     val aiManager = AIManager(
         buildingManager = buildingManager,
         resourceManager = resourceManager,
@@ -150,7 +156,8 @@ class WorldManager {
             worldW = GameConfig.WORLD_WIDTH,
             worldH = GameConfig.WORLD_HEIGHT,
             existingNodes = baseNodes + zoneNodes,
-            startSeq = seq
+            startSeq = seq,
+            difficulty = difficulty
         )
         seq = enemyWorld.nextSeq
 
@@ -229,6 +236,9 @@ class WorldManager {
         next = combatManager.updateCombat(next, safeDt)
         next = peaceWarManager.updateStates(next)
         next = diplomacyManager.updateRelations(next)
+        if (next.autoWorkEnabled && workerAutomationManager.shouldRunAutoWork(state.elapsedTime, next.elapsedTime)) {
+            next = workerAutomationManager.assignIdleWorkersByLowestResource(next, chunkManager)
+        }
         next = aiManager.updateAI(next, chunkManager, safeDt)
         fogOfWarManager.updateFog(next, chunkManager)
         next = warIntelligenceManager.updateIntelligence(next, chunkManager)

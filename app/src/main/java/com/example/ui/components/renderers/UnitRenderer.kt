@@ -41,7 +41,12 @@ fun DrawScope.drawClassicUnit(
     val teamBright = customTeamGlow ?: if (u.faction == Faction.PLAYER) LapisGlow else CrimsonGlow
     val dir = if (u.facingRight) 1f else -1f
     val outline = Color(0xFF1A1410)
-    val rad = tilePx * (if (u.type == UnitType.DEMOLITION) 0.43f else if (u.type == UnitType.WORKER) 0.37f else 0.39f)
+    val rad = tilePx * when (u.type) {
+        UnitType.DEMOLITION -> 0.50f
+        UnitType.INFANTRY -> 0.47f
+        UnitType.ARCHER -> 0.45f
+        UnitType.WORKER -> 0.39f
+    }
 
     // Raised selection ring on ground
     if (selected) {

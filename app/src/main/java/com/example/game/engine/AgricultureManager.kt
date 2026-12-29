@@ -35,13 +35,17 @@ class AgricultureManager {
                     it.type == UnitType.WORKER &&
                     it.activity != UnitActivity.LOADED_IN_ROC
             }
-            if (assigned == null && farm.assignedWorkerId != null) {
+            val stillFarming = assigned != null &&
+                assigned.targetEntityId == b.id &&
+                (assigned.activity == UnitActivity.FARMING ||
+                    assigned.activity == UnitActivity.RETURNING_RESOURCE)
+            if (!stillFarming && farm.assignedWorkerId != null) {
                 farm = farm.copy(assignedWorkerId = null)
             }
 
             // Advance crops ONLY through a real cycle:
             // EMPTY -> (worker plants) -> PLANTING -> GROWING_1 -> GROWING_2 -> READY_TO_HARVEST -> (worker harvests & delivers food to storage)
-            val workerNearby = assigned != null && hypot(assigned.x - b.centerX, assigned.y - b.centerY) < 2.2f
+            val workerNearby = farm.assignedWorkerId != null && assigned != null && hypot(assigned.x - b.centerX, assigned.y - b.centerY) < 2.2f
 
             when (farm.stage) {
                 CropStage.EMPTY -> {
@@ -106,7 +110,8 @@ class AgricultureManager {
                     targetEntityId = farmId,
                     targetX = farm.centerX,
                     targetY = farm.centerY,
-                    path = emptyList()
+                    path = emptyList(),
+                    manuallyStopped = false
                 )
             } else u
         }

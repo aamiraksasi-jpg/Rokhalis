@@ -51,9 +51,12 @@ object SettlementInitializer {
         worldW: Int,
         worldH: Int,
         existingNodes: List<ResourceNode>,
-        startSeq: Int
+        startSeq: Int,
+        difficulty: com.example.game.model.GameDifficulty = com.example.game.model.GameDifficulty.NORMAL
     ): InitResult {
         var seq = startSeq
+        val diffParams = GameConfig.AI_DIFFICULTY[difficulty] ?: GameConfig.AI_DIFFICULTY.values.first()
+        val baseAttack = diffParams.attackIntervalSec
 
         val profiles = listOf(
             EnemyKingdomProfile(
@@ -65,7 +68,9 @@ object SettlementInitializer {
                 capitalCenterY = worldH * 0.5f,
                 resources = ResourceAmounts(food = 260, wood = 260, stone = 220, iron = 120, gold = 160, copper = 50, coal = 40),
                 isMainEnemy = true,
-                nextAttackAt = 85f
+                nextAttackAt = (diffParams.peaceGracePeriodSec + baseAttack * 0.25f) *
+                    com.example.game.model.EnemyPersonality.AGGRESSIVE.attackIntervalMult,
+                personality = com.example.game.model.EnemyPersonality.AGGRESSIVE
             ),
             EnemyKingdomProfile(
                 id = "kingdom_amber",
@@ -76,7 +81,9 @@ object SettlementInitializer {
                 capitalCenterY = worldH * 0.16f,
                 resources = ResourceAmounts(food = 240, wood = 250, stone = 200, iron = 110, gold = 140, copper = 65, coal = 45),
                 isMainEnemy = false,
-                nextAttackAt = 65f
+                nextAttackAt = (diffParams.peaceGracePeriodSec + baseAttack * 0.25f) *
+                    com.example.game.model.EnemyPersonality.MERCHANT.attackIntervalMult,
+                personality = com.example.game.model.EnemyPersonality.MERCHANT
             ),
             EnemyKingdomProfile(
                 id = "kingdom_violet",
@@ -87,7 +94,9 @@ object SettlementInitializer {
                 capitalCenterY = worldH * 0.84f,
                 resources = ResourceAmounts(food = 240, wood = 250, stone = 200, iron = 110, gold = 140, copper = 50, coal = 60),
                 isMainEnemy = false,
-                nextAttackAt = 75f
+                nextAttackAt = (diffParams.peaceGracePeriodSec + baseAttack * 0.25f) *
+                    com.example.game.model.EnemyPersonality.DEFENSIVE.attackIntervalMult,
+                personality = com.example.game.model.EnemyPersonality.DEFENSIVE
             )
         )
 

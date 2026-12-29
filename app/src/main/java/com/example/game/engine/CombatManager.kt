@@ -170,6 +170,20 @@ class CombatManager(
                         }
                         markCombat(u.faction)
                         markCombat(target.faction)
+                        if (target.faction == Faction.PLAYER) {
+                            val hitStl = state.playerKingdom.settlements.find { it.containsPoint(target.x, target.y) }
+                            val placeAr = hitStl?.nameAr ?: "المملكة الرئيسية"
+                            pendingAlerts.add(
+                                PendingAlert(
+                                    WarAlertType.SETTLEMENT_UNDER_ATTACK,
+                                    "${WarAlertType.SETTLEMENT_UNDER_ATTACK.titleAr}: قواتك في $placeAr تتعرض لهجوم ${diplomacyManager.kingdomNameAr(state, u.effectiveKingdomId)}",
+                                    u.effectiveKingdomId,
+                                    hitStl?.id,
+                                    target.x,
+                                    target.y
+                                )
+                            )
+                        }
                         units[i] = u.copy(
                             attackCooldown = def.attackCooldown,
                             facingRight = target.x >= u.x,
@@ -217,18 +231,17 @@ class CombatManager(
                         markCombat(target.faction)
                         if (target.faction == Faction.PLAYER) {
                             val hitStl = state.playerKingdom.settlements.find { it.containsPoint(target.centerX, target.centerY) }
-                            if (hitStl != null) {
-                                pendingAlerts.add(
-                                    PendingAlert(
-                                        WarAlertType.SETTLEMENT_UNDER_ATTACK,
-                                        "${WarAlertType.SETTLEMENT_UNDER_ATTACK.titleAr}: ${hitStl.nameAr} تحت هجوم ${diplomacyManager.kingdomNameAr(state, u.effectiveKingdomId)}",
-                                        u.effectiveKingdomId,
-                                        hitStl.id,
-                                        hitStl.baseTerritory.centerX,
-                                        hitStl.baseTerritory.centerY
-                                    )
+                            val placeAr = hitStl?.nameAr ?: "المملكة الرئيسية"
+                            pendingAlerts.add(
+                                PendingAlert(
+                                    WarAlertType.SETTLEMENT_UNDER_ATTACK,
+                                    "${WarAlertType.SETTLEMENT_UNDER_ATTACK.titleAr}: $placeAr تحت هجوم ${diplomacyManager.kingdomNameAr(state, u.effectiveKingdomId)}",
+                                    u.effectiveKingdomId,
+                                    hitStl?.id,
+                                    target.centerX,
+                                    target.centerY
                                 )
-                            }
+                            )
                         }
                         units[i] = u.copy(
                             attackCooldown = def.attackCooldown,
@@ -320,6 +333,20 @@ class CombatManager(
                         val applied = (p.damage - armor).coerceAtLeast(2f)
                         units[uIdx] = t.copy(hp = t.hp - applied)
                         markCombat(t.faction)
+                        if (t.faction == Faction.PLAYER) {
+                            val hitStl = state.playerKingdom.settlements.find { it.containsPoint(t.x, t.y) }
+                            val placeAr = hitStl?.nameAr ?: "المملكة الرئيسية"
+                            pendingAlerts.add(
+                                PendingAlert(
+                                    WarAlertType.SETTLEMENT_UNDER_ATTACK,
+                                    "${WarAlertType.SETTLEMENT_UNDER_ATTACK.titleAr}: قواتك في $placeAr تتعرض لقصف ${diplomacyManager.kingdomNameAr(state, p.ownerKingdomId)}",
+                                    p.ownerKingdomId.ifEmpty { null },
+                                    hitStl?.id,
+                                    t.x,
+                                    t.y
+                                )
+                            )
+                        }
                         effects.add(VisualEffect("fx_${seq++}", FxKind.HIT, t.x, t.y, 0.25f, 0.25f))
                     }
                 } else {
@@ -331,18 +358,17 @@ class CombatManager(
                             markCombat(b.faction)
                             if (b.faction == Faction.PLAYER) {
                                 val hitStl = state.playerKingdom.settlements.find { it.containsPoint(b.centerX, b.centerY) }
-                                if (hitStl != null) {
-                                    pendingAlerts.add(
-                                        PendingAlert(
-                                            WarAlertType.SETTLEMENT_UNDER_ATTACK,
-                                            "${WarAlertType.SETTLEMENT_UNDER_ATTACK.titleAr}: ${hitStl.nameAr} تتعرض لقصف ${diplomacyManager.kingdomNameAr(state, p.ownerKingdomId)}",
-                                            p.ownerKingdomId.ifEmpty { null },
-                                            hitStl.id,
-                                            hitStl.baseTerritory.centerX,
-                                            hitStl.baseTerritory.centerY
-                                        )
+                                val placeAr = hitStl?.nameAr ?: "المملكة الرئيسية"
+                                pendingAlerts.add(
+                                    PendingAlert(
+                                        WarAlertType.SETTLEMENT_UNDER_ATTACK,
+                                        "${WarAlertType.SETTLEMENT_UNDER_ATTACK.titleAr}: $placeAr تتعرض لقصف ${diplomacyManager.kingdomNameAr(state, p.ownerKingdomId)}",
+                                        p.ownerKingdomId.ifEmpty { null },
+                                        hitStl?.id,
+                                        b.centerX,
+                                        b.centerY
                                     )
-                                }
+                                )
                             }
                             effects.add(VisualEffect("fx_${seq++}", FxKind.EXPLOSION, b.centerX, b.centerY, 0.35f, 0.35f))
                         }

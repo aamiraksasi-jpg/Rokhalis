@@ -289,7 +289,10 @@ class AIManager(
                     val milCount = next.units.count {
                         it.effectiveKingdomId == profile.id && it.type.isMilitary && it.hp > 0f
                     }
-                    if (milCount >= params.minArmyBeforeWar && next.elapsedTime >= profile.nextAttackAt) {
+                    val requiredArmy = ceil(params.minArmyBeforeWar * profile.personality.minArmyMult)
+                        .toInt()
+                        .coerceIn(3, params.maxWaveSize)
+                    if (milCount >= requiredArmy && next.elapsedTime >= profile.nextAttackAt) {
                         next = diplomacyManager.declareWar(next, profile.id, PLAYER_KINGDOM_ID)
                     }
                 }
@@ -360,35 +363,61 @@ class AIManager(
                 val localTowers = localBuildings.count { it.type == BuildingType.TOWER }
                 val localHouses = localBuildings.count { it.type == BuildingType.HOUSE }
                 val localStorage = localBuildings.count { it.type == BuildingType.STORAGE }
+                val localMarket = localBuildings.count { it.type == BuildingType.MARKET }
+                val personality = profile.personality
 
-                if (localHouses < 2 && next.enemyKingdom.resources.wood >= 50) {
+                if (personality.prefersMarket && localMarket < 1 && next.enemyKingdom.resources.wood >= 80 && next.enemyKingdom.resources.gold >= 60) {
+                    next = tryPlaceInSettlement(next, chunks, kId, BuildingType.MARKET, sx + 2, sy + 3, sx, sy)
+                } else if (localHouses < 2 && next.enemyKingdom.resources.wood >= 50) {
                     next = tryPlaceInSettlement(next, chunks, kId, BuildingType.HOUSE, sx - 4, sy - 3, sx, sy)
                 } else if (localStorage < 1 && next.enemyKingdom.resources.wood >= 60) {
                     next = tryPlaceInSettlement(next, chunks, kId, BuildingType.STORAGE, sx + 3, sy - 3, sx, sy)
-                } else if (localTowers < 2 && next.enemyKingdom.resources.stone >= 95 && next.enemyKingdom.resources.wood >= 50) {
+                } else if (localTowers < personality.towerTargetCount && next.enemyKingdom.resources.stone >= 95 && next.enemyKingdom.resources.wood >= 50) {
                     next = tryPlaceInSettlement(next, chunks, kId, BuildingType.TOWER, sx + 4, sy + 2, sx, sy)
                 } else if (localBarracks == null && next.enemyKingdom.resources.wood >= 100 && next.enemyKingdom.resources.stone >= 60) {
                     next = tryPlaceInSettlement(next, chunks, kId, BuildingType.BARRACKS, sx - 4, sy + 2, sx, sy)
                 }
 
-                // Train workers & soldiers inside the settlement
+                // Train workers & soldiers inside the settlement according to personality & difficulty cap
                 val localWorkers = next.units.count {
                     it.effectiveKingdomId == kId && it.type == UnitType.WORKER &&
                         hypot(it.x - sx, it.y - sy) <= stl.baseTerritory.radius + 3f
                 }
-                if (localCenter != null && localCenter.trainingQueue.isEmpty() && localWorkers < 3) {
+                val desiredWorkers = if (personality.prefersMarket) {
+                    4.coerceAtMost(params.maxWorkers)
+                } else {
+                    3.coerceAtMost(params.maxWorkers)
+                }
+                if (localCenter != null && localCenter.trainingQueue.isEmpty() && localWorkers < desiredWorkers) {
                     next = buildingManager.queueUnitTraining(next, Faction.ENEMY, localCenter.id, UnitType.WORKER)
                 }
                 val localMil = next.units.count {
                     it.effectiveKingdomId == kId && it.type.isMilitary &&
                         hypot(it.x - sx, it.y - sy) <= stl.baseTerritory.radius + 4f
                 }
-                val desiredMil = if (profile.warPhase == WarPhase.MILITARY_PREPARATION) 7 else 5
+                val baseMil = if (profile.warPhase == WarPhase.MILITARY_PREPARATION) 7 else 5
+                val desiredMil = when (personality) {
+                    com.example.game.model.EnemyPersonality.AGGRESSIVE -> baseMil + 2
+                    com.example.game.model.EnemyPersonality.DEFENSIVE -> baseMil + 1
+                    com.example.game.model.EnemyPersonality.MERCHANT -> baseMil - 1
+                }.coerceIn(3, params.maxWaveSize)
                 if (localBarracks != null && localBarracks.trainingQueue.isEmpty() && localMil < desiredMil) {
-                    val unitType = when {
-                        localMil % 4 == 3 -> UnitType.DEMOLITION
-                        localMil % 3 == 1 -> UnitType.ARCHER
-                        else -> UnitType.INFANTRY
+                    val unitType = when (personality) {
+                        com.example.game.model.EnemyPersonality.AGGRESSIVE -> when {
+                            localMil % 3 == 2 -> UnitType.DEMOLITION
+                            localMil % 4 == 1 -> UnitType.ARCHER
+                            else -> UnitType.INFANTRY
+                        }
+                        com.example.game.model.EnemyPersonality.DEFENSIVE -> when {
+                            localMil % 2 == 0 -> UnitType.ARCHER
+                            localMil % 5 == 4 -> UnitType.DEMOLITION
+                            else -> UnitType.INFANTRY
+                        }
+                        com.example.game.model.EnemyPersonality.MERCHANT -> when {
+                            localMil % 4 == 3 -> UnitType.DEMOLITION
+                            localMil % 3 == 1 -> UnitType.ARCHER
+                            else -> UnitType.INFANTRY
+                        }
                     }
                     next = buildingManager.queueUnitTraining(next, Faction.ENEMY, localBarracks.id, unitType)
                 }
@@ -482,18 +511,20 @@ class AIManager(
         if (profile.defeated) return state
 
         val now = state.elapsedTime
+        val personality = profile.personality
         val ownedUnits = state.units.filter {
             it.effectiveKingdomId == kingdomId && it.type.isMilitary && it.hp > 0f && it.activity != UnitActivity.LOADED_IN_ROC
         }
         val power = computeMilitaryPower(ownedUnits)
         val minReserve = if (ownedUnits.size >= 2) {
-            ceil(ownedUnits.size * GameConfig.RESERVE_MIN_RATIO).toInt().coerceAtLeast(1)
+            ceil(ownedUnits.size * personality.reserveRatio).toInt().coerceAtLeast(1)
         } else ownedUnits.size
 
         val homeStl = state.enemyKingdom.settlements.firstOrNull { it.effectiveKingdomId == kingdomId }
         val homeX = homeStl?.baseTerritory?.centerX ?: profile.capitalCenterX
         val homeY = homeStl?.baseTerritory?.centerY ?: profile.capitalCenterY
-        val res = if (profile.isMainEnemy) state.enemyKingdom.resources else profile.resources.plus(state.enemyKingdom.resources)
+        // Strictly use the real spendable enemy resource pool (no phantom resource double-counting)
+        val res = state.enemyKingdom.resources
         val hasLostOwnSettlement = state.allSettlements().any {
             it.originalKingdomId == kingdomId && it.effectiveKingdomId != kingdomId
         }
@@ -504,8 +535,9 @@ class AIManager(
             res.wood >= GameConfig.ENEMY_PREP_WOOD &&
             res.stone >= GameConfig.ENEMY_PREP_STONE &&
             res.gold >= GameConfig.ENEMY_PREP_GOLD
-        val target = selectStrategicTarget(state, kingdomId, homeX, homeY, profile.isCounterAttacking)
+        val target = selectStrategicTarget(state, kingdomId, homeX, homeY, profile.isCounterAttacking, personality)
         val phaseAge = now - profile.warPhaseStartedAt
+        val scaledRaidCooldown = params.attackIntervalSec * personality.attackIntervalMult
 
         var next = updateProfile(state, kingdomId) {
             it.copy(militaryPower = power, reserveCount = minReserve)
@@ -603,7 +635,7 @@ class AIManager(
                 val sx = profile.stagingX ?: homeX
                 val sy = profile.stagingY ?: homeY
                 val ralliedCount = activeWave.count { hypot(it.x - sx, it.y - sy) <= 5.5f }
-                val enoughStrength = computeMilitaryPower(activeWave) >= (target.defensePower * 0.70f) ||
+                val enoughStrength = computeMilitaryPower(activeWave) >= (target.defensePower * personality.minStrengthRatio) ||
                     hasLostOwnSettlement ||
                     profile.isCounterAttacking
                 val readyToAdvance = (ralliedCount >= (activeWave.size * 2 / 3).coerceAtLeast(1) || phaseAge >= GameConfig.MOBILIZATION_TIMEOUT_SEC) &&
@@ -680,7 +712,7 @@ class AIManager(
                                 warPhaseStartedAt = now,
                                 activeAttackerIds = emptyList(),
                                 targetSettlementId = null,
-                                nextAttackAt = now + GameConfig.ENEMY_KINGDOM_RAID_INTERVAL_SEC
+                                nextAttackAt = now + scaledRaidCooldown
                             )
                         }
                     }
@@ -690,11 +722,11 @@ class AIManager(
                                 warPhase = WarPhase.RECOVERY,
                                 warPhaseStartedAt = now,
                                 activeAttackerIds = emptyList(),
-                                nextAttackAt = now + GameConfig.ENEMY_KINGDOM_RAID_INTERVAL_SEC
+                                nextAttackAt = now + scaledRaidCooldown
                             )
                         }
                     }
-                    casualtiesRatio >= GameConfig.RETREAT_CASUALTY_RATIO || activeWave.size <= 1 -> {
+                    casualtiesRatio >= personality.retreatCasualtyRatio || activeWave.size <= 1 -> {
                         val waveIds = activeWave.map { it.id }.toSet()
                         next = next.copy(
                             units = next.units.map { u ->
@@ -726,7 +758,7 @@ class AIManager(
                             warPhase = WarPhase.RECOVERY,
                             warPhaseStartedAt = now,
                             activeAttackerIds = emptyList(),
-                            nextAttackAt = now + GameConfig.ENEMY_KINGDOM_RAID_INTERVAL_SEC
+                            nextAttackAt = now + scaledRaidCooldown
                         )
                     }
                 } else next
@@ -774,11 +806,12 @@ class AIManager(
         attackerKingdomId: String,
         anchorX: Float,
         anchorY: Float,
-        isCounterAttack: Boolean
+        isCounterAttack: Boolean,
+        personality: com.example.game.model.EnemyPersonality = com.example.game.model.EnemyPersonality.AGGRESSIVE
     ): StrategicTarget? {
         val candidates = mutableListOf<StrategicTarget>()
 
-        // Evaluate all hostile settlements based on reclaim priority, value, defense strength, and distance
+        // Evaluate all hostile settlements based on personality, reclaim priority, value, defense strength, and distance
         state.allSettlements().forEach { stl ->
             val targetFaction = if (stl.effectiveKingdomId == PLAYER_KINGDOM_ID) Faction.PLAYER else Faction.ENEMY
             if (!diplomacyManager.areHostile(state, Faction.ENEMY, attackerKingdomId, targetFaction, stl.effectiveKingdomId)) {
@@ -799,11 +832,14 @@ class AIManager(
                     stl.containsPoint(it.centerX, it.centerY)
             }
             val defPower = computeMilitaryPower(defenders) + towerCount * 3
-            val resourceValue = (stl.storedResources.gold + stl.storedResources.wood + stl.storedResources.stone) / 50f
-            val reclaimBonus = if (stl.originalKingdomId == attackerKingdomId) 80f else 0f
+            val resourceValue = ((stl.storedResources.gold + stl.storedResources.wood + stl.storedResources.stone) / 50f) *
+                personality.resourceWeightMult
+            val reclaimBonus = if (stl.originalKingdomId == attackerKingdomId) {
+                if (personality == com.example.game.model.EnemyPersonality.DEFENSIVE) 110f else 80f
+            } else 0f
             val counterBonus = if (isCounterAttack && stl.effectiveKingdomId == PLAYER_KINGDOM_ID) 45f else 0f
-            // Strongly prefer the weakest defended point (fewer soldiers & towers)
-            val weaknessBonus = (18f - defPower * 1.8f).coerceAtLeast(0f)
+            // Strongly prefer the weakest defended point (weighted by personality)
+            val weaknessBonus = ((18f - defPower * 1.8f).coerceAtLeast(0f)) * personality.weaknessWeightMult
             val score = reclaimBonus + counterBonus + weaknessBonus + resourceValue + 40f - (defPower * 2.5f) - (dist * 0.40f)
 
             candidates.add(

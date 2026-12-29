@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SyncDisabled
 import androidx.compose.material.icons.filled.Upgrade
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -64,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -138,6 +142,8 @@ fun TopResourceHud(
     simSpeed: Float,
     isPaused: Boolean,
     onIdleWorkersClick: () -> Unit,
+    autoWorkEnabled: Boolean = true,
+    onToggleAutoWork: () -> Unit = {},
     onDeclareWar: () -> Unit,
     onRequestPeace: () -> Unit,
     onToggleSpeed: () -> Unit,
@@ -152,80 +158,92 @@ fun TopResourceHud(
         PeaceWarState.WAR -> CrimsonEnemy
         PeaceWarState.RETURNING_TO_PEACE -> AmberReturning
     }
-    val glassBg = Color(0x66101412)
-    val glassBorder = Color(0x44D9C6A0)
+    val hudShadow = androidx.compose.ui.graphics.Shadow(
+        color = Color(0xE6000000),
+        offset = androidx.compose.ui.geometry.Offset(1.2f, 1.8f),
+        blurRadius = 4.5f
+    )
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+            .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Icon + number ONLY for all 7 resources
-        Surface(color = glassBg, shape = RoundedCornerShape(14.dp), border = BorderStroke(0.8.dp, glassBorder)) {
-            Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ResourceBadge("🌾", "${res.food}", BrightGold)
-                ResourceBadge("🪵", "${res.wood}", Color(0xFFD7A86E))
-                ResourceBadge("🪨", "${res.stone}", Color(0xFFCFD8DC))
-                ResourceBadge("⚔", "${res.iron}", Color(0xFFB0BEC5))
-                ResourceBadge("🟠", "${res.copper}", Color(0xFFF2A66B))
-                ResourceBadge("⬛", "${res.coal}", Color(0xFFCFD8DC))
-                ResourceBadge("🪙", "${res.gold}", RoyalGold)
-            }
+        // Floating icon + number ONLY for all 7 resources (no box, no border, soft shadow)
+        Row(
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            ResourceBadge("🌾", "${res.food}", BrightGold, hudShadow)
+            ResourceBadge("🪵", "${res.wood}", Color(0xFFE0B47A), hudShadow)
+            ResourceBadge("🪨", "${res.stone}", Color(0xFFE0E7EA), hudShadow)
+            ResourceBadge("⚔", "${res.iron}", Color(0xFFCFD8DC), hudShadow)
+            ResourceBadge("🟠", "${res.copper}", Color(0xFFF5B278), hudShadow)
+            ResourceBadge("⬛", "${res.coal}", Color(0xFFE0E0E0), hudShadow)
+            ResourceBadge("🪙", "${res.gold}", RoyalGold, hudShadow)
         }
 
-        // Population icon + number only
-        Surface(color = glassBg, shape = RoundedCornerShape(14.dp), border = BorderStroke(0.8.dp, glassBorder)) {
+        // Population icon + number (floating, shadowed)
+        Row(
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            ShadowedHudIcon(Icons.Default.Group, "السكان", LapisGlow, 17.dp)
+            Text(
+                "$popUsed/${gameState.playerKingdom.populationCap}",
+                style = MaterialTheme.typography.labelMedium.copy(shadow = hudShadow),
+                color = ParchmentText,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        // Idle workers icon + number (floating clickable, no box/border)
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clickable(onClick = onIdleWorkersClick)
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .testTag("idle_workers_btn"),
+            contentAlignment = Alignment.Center
+        ) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Icon(Icons.Default.Group, contentDescription = "السكان", tint = LapisGlow, modifier = Modifier.size(16.dp))
-                Text(
-                    "$popUsed/${gameState.playerKingdom.populationCap}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = ParchmentText,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        // Idle workers icon + number only (clickable to cycle)
-        Surface(
-            onClick = onIdleWorkersClick,
-            color = if (idleWorkersCount > 0) Color(0x883A2F14) else glassBg,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(0.9.dp, if (idleWorkersCount > 0) BrightGold else glassBorder),
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("idle_workers_btn")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
+                ShadowedHudIcon(
                     Icons.Default.PersonSearch,
-                    contentDescription = "العمال غير النشطين",
-                    tint = if (idleWorkersCount > 0) BrightGold else MutedSand,
-                    modifier = Modifier.size(16.dp)
+                    "العمال غير النشطين",
+                    if (idleWorkersCount > 0) BrightGold else Color(0xFFD6CCB8),
+                    18.dp
                 )
                 Text(
                     "$idleWorkersCount",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (idleWorkersCount > 0) BrightGold else MutedSand,
+                    style = MaterialTheme.typography.labelMedium.copy(shadow = hudShadow),
+                    color = if (idleWorkersCount > 0) BrightGold else Color(0xFFD6CCB8),
                     fontWeight = FontWeight.Bold
                 )
             }
         }
 
-        // Peace / War status icon only (no text banner!)
+        // Auto-work toggle icon (floating, no box/border)
+        IconButton(
+            onClick = onToggleAutoWork,
+            modifier = Modifier.testTag("auto_work_toggle_btn")
+        ) {
+            ShadowedHudIcon(
+                if (autoWorkEnabled) Icons.Default.Sync else Icons.Default.SyncDisabled,
+                if (autoWorkEnabled) "إيقاف العمل التلقائي" else "تفعيل العمل التلقائي",
+                if (autoWorkEnabled) EmeraldPeace else Color(0xFFD6CCB8),
+                19.dp
+            )
+        }
+
+        // Peace / War status icon only (no circular background or border)
         IconButton(
             onClick = {
                 when (peaceState) {
@@ -235,64 +253,97 @@ fun TopResourceHud(
             },
             modifier = Modifier.testTag("peace_war_toggle_btn")
         ) {
-            Box(
-                modifier = Modifier
-                    .background(statusColor.copy(alpha = 0.25f), CircleShape)
-                    .padding(7.dp),
-                contentAlignment = Alignment.Center
+            ShadowedHudIcon(
+                if (peaceState == PeaceWarState.WAR) Icons.Default.Warning else Icons.Default.Security,
+                peaceState.labelAr,
+                statusColor,
+                20.dp
+            )
+        }
+
+        // Speed icon + multiplier (floating clickable, no box/border)
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clickable(onClick = onToggleSpeed)
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .testTag("speed_toggle_btn"),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Icon(
-                    if (peaceState == PeaceWarState.WAR) Icons.Default.Warning else Icons.Default.Security,
-                    contentDescription = peaceState.labelAr,
-                    tint = statusColor,
-                    modifier = Modifier.size(18.dp)
+                ShadowedHudIcon(Icons.Default.FastForward, "سرعة", BrightGold, 16.dp)
+                Text(
+                    "${simSpeed.toInt()}x",
+                    style = MaterialTheme.typography.labelSmall.copy(shadow = hudShadow),
+                    color = BrightGold,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }
 
-        // Speed icon + multiplier
-        Surface(
-            onClick = onToggleSpeed,
-            color = glassBg,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(0.8.dp, glassBorder),
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("speed_toggle_btn")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Icon(Icons.Default.FastForward, contentDescription = "سرعة", tint = BrightGold, modifier = Modifier.size(15.dp))
-                Text("${simSpeed.toInt()}x", style = MaterialTheme.typography.labelSmall, color = BrightGold, fontWeight = FontWeight.Bold)
-            }
-        }
-
         IconButton(onClick = onToggleSound, modifier = Modifier.testTag("sound_toggle_btn")) {
-            Icon(
+            ShadowedHudIcon(
                 if (gameState.settings.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
-                contentDescription = "صوت",
-                tint = if (gameState.settings.soundEnabled) BrightGold else MutedSand,
-                modifier = Modifier.size(19.dp)
+                "صوت",
+                if (gameState.settings.soundEnabled) BrightGold else Color(0xFFD6CCB8),
+                20.dp
             )
         }
 
         IconButton(onClick = onPause, modifier = Modifier.testTag("pause_button")) {
-            Icon(
+            ShadowedHudIcon(
                 if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                contentDescription = "إيقاف مؤقت",
-                tint = ParchmentText,
-                modifier = Modifier.size(19.dp)
+                "إيقاف مؤقت",
+                ParchmentText,
+                20.dp
             )
         }
     }
 }
 
 @Composable
-private fun ResourceBadge(icon: String, value: String, color: Color) {
+private fun ShadowedHudIcon(
+    imageVector: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    iconSize: androidx.compose.ui.unit.Dp
+) {
+    Box(contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = imageVector,
+            contentDescription = null,
+            tint = Color(0xCC000000),
+            modifier = Modifier
+                .size(iconSize)
+                .offset(x = 1.dp, y = 1.5.dp)
+        )
+        Icon(
+            imageVector = imageVector,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+@Composable
+private fun ResourceBadge(
+    icon: String,
+    value: String,
+    color: Color,
+    shadow: androidx.compose.ui.graphics.Shadow
+) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(icon, style = MaterialTheme.typography.labelSmall)
-        Text(value, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.Bold)
+        Text(icon, style = MaterialTheme.typography.labelSmall.copy(shadow = shadow))
+        Text(
+            value,
+            style = MaterialTheme.typography.labelMedium.copy(shadow = shadow),
+            color = color,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
@@ -610,6 +661,7 @@ fun BuildingSelectionCard(
     onTrain: (UnitType) -> Unit,
     onUpgrade: () -> Unit,
     onAssignFarmer: () -> Unit,
+    onRepair: () -> Unit = {},
     onOpenRocPanel: () -> Unit,
     onSetRallyPoint: () -> Unit = {},
     onClearRallyPoint: () -> Unit = {},
@@ -711,6 +763,22 @@ fun BuildingSelectionCard(
                 Text("قيد الإنشاء: ${(building.buildProgress * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium, color = SkyRocGlow)
                 LinearProgressIndicator(progress = { building.buildProgress }, modifier = Modifier.fillMaxWidth(), color = RoyalGold)
             } else {
+                // One-tap repair button for any damaged player building
+                if (building.hp < building.maxHp) {
+                    Button(
+                        onClick = onRepair,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPeace, contentColor = ObsidianSolid),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("repair_building_btn")
+                    ) {
+                        Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("إرسال عامل للإصلاح", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
+
                 // Settlement Center status & repair hint (no land purchasing)
                 if (building.type == BuildingType.SETTLEMENT_CENTER && owningSettlement != null) {
                     Surface(color = WalnutWoodMid, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {

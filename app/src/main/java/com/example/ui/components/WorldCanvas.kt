@@ -282,6 +282,7 @@ fun WorldCanvas(
         depthItems.sortBy { it.sortKey }
 
         val badgeBuildings = ArrayList<Building>()
+        val buildingTopScreenBounds = ArrayList<Triple<Float, Float, Float>>() // (left, right, apexY)
         for (item in depthItems) {
             when (item) {
                 is DepthDrawable.Mountain -> drawClassicMountainPeak3D(iso, item.tx, item.ty)
@@ -304,6 +305,24 @@ fun WorldCanvas(
                         customTeamColor = profile?.let { Color(it.colorHex) },
                         customTeamGlow = profile?.let { Color(it.glowColorHex) }
                     )
+                    if (b.type != BuildingType.FARM) {
+                        val bApexZ = bz + when (b.type) {
+                            BuildingType.TOWN_CENTER -> 2.35f
+                            BuildingType.SETTLEMENT_CENTER -> 1.85f
+                            BuildingType.TOWER -> 2.55f
+                            BuildingType.BARRACKS -> 1.75f
+                            BuildingType.GATE -> 1.65f
+                            BuildingType.HOUSE, BuildingType.STORAGE -> 1.55f
+                            BuildingType.MARKET -> 1.15f
+                            BuildingType.WALL -> 1.25f
+                            BuildingType.ROC_NEST -> 0.95f
+                            BuildingType.FARM -> 0.35f
+                        }
+                        val bLeft = iso.project(b.tileX.toFloat(), b.tileY + b.sizeTiles.toFloat(), bz).x - 8f
+                        val bRight = iso.project(b.tileX + b.sizeTiles.toFloat(), b.tileY.toFloat(), bz).x + 8f
+                        val bApexY = iso.project(b.centerX, b.centerY, bApexZ).y
+                        buildingTopScreenBounds.add(Triple(bLeft, bRight, bApexY))
+                    }
                     if (b.isComplete && (b.type == BuildingType.TOWN_CENTER || b.type == BuildingType.SETTLEMENT_CENTER)) {
                         badgeBuildings.add(b)
                     }
@@ -375,21 +394,118 @@ fun WorldCanvas(
             drawLine(CrimsonGlow, Offset(s.x + cross, s.y - cross), Offset(s.x - cross, s.y + cross), strokeWidth = 2f)
         }
 
-        // 7. Dimmed isometric fog diamonds for EXPLORED tiles
+        // 7. Soft feathered gradient fog-of-war borders (no hard jagged tile edges)
+        fun safeFog(tx: Int, ty: Int): FogState =
+            if (tx in 0 until gameState.worldWidth && ty in 0 until gameState.worldHeight) {
+                chunkManager.getFog(tx, ty)
+            } else {
+                FogState.UNEXPLORED
+            }
+
+        val mistRadius = tilePx * 1.48f
+        val fogBaseColor = Color(0xFF0A0E18)
         for (sum in minSum..maxSum) {
             val txStart = (sum - maxTy).coerceAtLeast(minTx)
             val txEnd = (sum - minTy).coerceAtMost(maxTx)
             for (tx in txStart..txEnd) {
                 val ty = sum - tx
-                if (chunkManager.getFog(tx, ty) == FogState.EXPLORED) {
-                    val t = safeTerrain(tx, ty)
-                    drawIsoQuad(iso, tx.toFloat(), ty.toFloat(), tx + 1f, ty + 1f, terrainElevation(t, tx, ty) + 0.01f, FogExploredOverlay, expandPx = 1.0f)
+                val fog = safeFog(tx, ty)
+                val t = safeTerrain(tx, ty)
+                val elev = terrainElevation(t, tx, ty) + 0.02f
+                when (fog) {
+                    FogState.EXPLORED -> {
+                        val touchesVisible =
+                            safeFog(tx - 1, ty) == FogState.VISIBLE ||
+                            safeFog(tx + 1, ty) == FogState.VISIBLE ||
+                            safeFog(tx, ty - 1) == FogState.VISIBLE ||
+                            safeFog(tx, ty + 1) == FogState.VISIBLE
+                        val c = iso.project(tx + 0.5f, ty + 0.5f, elev)
+                        if (touchesVisible) {
+                            // Soft radial mist fade along VISIBLE <-> EXPLORED border
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(FogExploredOverlay.copy(alpha = 0.52f), Color.Transparent),
+                                    center = c,
+                                    radius = mistRadius * 0.92f
+                                ),
+                                radius = mistRadius * 0.92f,
+                                center = c
+                            )
+                        } else {
+                            drawIsoQuad(iso, tx.toFloat(), ty.toFloat(), tx + 1f, ty + 1f, elev, FogExploredOverlay.copy(alpha = 0.86f), expandPx = 1.6f)
+                        }
+                        // Soft outer blend toward adjacent unexplored tiles
+                        if (safeFog(tx - 1, ty) == FogState.UNEXPLORED ||
+                            safeFog(tx + 1, ty) == FogState.UNEXPLORED ||
+                            safeFog(tx, ty - 1) == FogState.UNEXPLORED ||
+                            safeFog(tx, ty + 1) == FogState.UNEXPLORED
+                        ) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.Transparent, fogBaseColor.copy(alpha = 0.55f)),
+                                    center = c,
+                                    radius = mistRadius * 0.95f
+                                ),
+                                radius = mistRadius * 0.95f,
+                                center = c
+                            )
+                        }
+                    }
+                    FogState.UNEXPLORED -> {
+                        val touchesExplored =
+                            safeFog(tx - 1, ty) != FogState.UNEXPLORED ||
+                            safeFog(tx + 1, ty) != FogState.UNEXPLORED ||
+                            safeFog(tx, ty - 1) != FogState.UNEXPLORED ||
+                            safeFog(tx, ty + 1) != FogState.UNEXPLORED
+                        if (touchesExplored) {
+                            // Feathered dark mist puff softly overlapping explored edge
+                            val c = iso.project(tx + 0.5f, ty + 0.5f, 0.06f)
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        fogBaseColor.copy(alpha = 0.92f),
+                                        fogBaseColor.copy(alpha = 0.56f),
+                                        Color.Transparent
+                                    ),
+                                    center = c,
+                                    radius = mistRadius * 1.15f
+                                ),
+                                radius = mistRadius * 1.15f,
+                                center = c
+                            )
+                        }
+                    }
+                    FogState.VISIBLE -> {
+                        val touchesUnexplored =
+                            safeFog(tx - 1, ty) == FogState.UNEXPLORED ||
+                            safeFog(tx + 1, ty) == FogState.UNEXPLORED ||
+                            safeFog(tx, ty - 1) == FogState.UNEXPLORED ||
+                            safeFog(tx, ty + 1) == FogState.UNEXPLORED
+                        if (touchesUnexplored) {
+                            val c = iso.project(tx + 0.5f, ty + 0.5f, elev)
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.Transparent, fogBaseColor.copy(alpha = 0.42f)),
+                                    center = c,
+                                    radius = mistRadius * 0.90f
+                                ),
+                                radius = mistRadius * 0.90f,
+                                center = c
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // 8. Visual FX
+        // 8. Visual FX (smaller, crisp, non-overlapping TEXT_POP positioned cleanly above buildings)
         if (gameState.settings.showParticles) {
+            val placedPopBoxes = ArrayList<Pair<Offset, Size>>()
+            val popShadow = androidx.compose.ui.graphics.Shadow(
+                color = Color(0xE0000000),
+                offset = Offset(1f, 1.5f),
+                blurRadius = 3f
+            )
             for (fx in gameState.effects) {
                 if (fx.x < minTx - 2 || fx.x > maxTx + 2 || fx.y < minTy - 2 || fx.y > maxTy + 2) continue
                 val ratio = (fx.life / fx.maxLife).coerceIn(0f, 1f)
@@ -403,17 +519,70 @@ fun WorldCanvas(
                     FxKind.DROP_RING -> drawOval(SkyRocGlow.copy(alpha = ratio), Offset(s.x - tilePx * (0.8f + (1f - ratio) * 2.4f), s.y - tilePx * (0.4f + (1f - ratio) * 1.2f)), Size(tilePx * (1.6f + (1f - ratio) * 4.8f), tilePx * (0.8f + (1f - ratio) * 2.4f)), style = Stroke(3.2f * camera.zoom))
                     FxKind.GATHER_SPARK -> drawCircle(RoyalGold.copy(alpha = ratio), radius = tilePx * 0.16f, center = s)
                     FxKind.BUILD_DUST -> drawCircle(Color(0xFFD7C8A9).copy(alpha = ratio * 0.7f), radius = tilePx * (0.7f + (1f - ratio) * 0.7f), center = s)
-                    FxKind.TEXT_POP -> drawText(textMeasurer, fx.label, Offset(s.x - 30f, s.y - (1f - ratio) * tilePx * 0.9f), style = TextStyle(color = BrightGold.copy(alpha = ratio), fontSize = 11.sp, fontWeight = FontWeight.Bold))
+                    FxKind.TEXT_POP -> {
+                        val popStyle = TextStyle(
+                            color = BrightGold.copy(alpha = ratio),
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            shadow = popShadow
+                        )
+                        val measured = textMeasurer.measure(fx.label, popStyle)
+                        val tw = measured.size.width.toFloat()
+                        val th = measured.size.height.toFloat()
+                        var px = s.x - tw * 0.5f
+                        var py = s.y - (1f - ratio) * tilePx * 0.75f - th * 0.5f
+
+                        // Push cleanly above any building whose roof overlaps this floating label
+                        for ((bLeft, bRight, bApexY) in buildingTopScreenBounds) {
+                            if (px + tw > bLeft && px < bRight && py + th > bApexY - 6f && py < bApexY + tilePx * 2.2f) {
+                                py = minOf(py, bApexY - th - 10f - (1f - ratio) * 8f)
+                            }
+                        }
+                        // Stagger vertically so simultaneous popups never collide with each other
+                        var tries = 0
+                        while (tries < 6 && placedPopBoxes.any { (pos, sz) ->
+                                px < pos.x + sz.width + 4f && px + tw + 4f > pos.x &&
+                                py < pos.y + sz.height + 2f && py + th + 2f > pos.y
+                            }
+                        ) {
+                            py -= (th + 3f)
+                            tries++
+                        }
+                        placedPopBoxes.add(Offset(px, py) to Size(tw, th))
+                        drawText(measured, topLeft = Offset(px, py))
+                    }
                 }
             }
         }
 
-        // 9. Isometric diamond placement preview
+        // 9. Faint isometric placement grid + diamond preview shown ONLY while placing a building
         if (commandMode == CommandMode.PLACE_BUILDING && pendingBuildingType != null) {
             val sz = (GameConfig.BUILDING_DEFS[pendingBuildingType]?.sizeTiles ?: 2).toFloat()
             val half = sz * 0.5f
             val bx = floor(camera.centerX - half)
             val by = floor(camera.centerY - half)
+            val gridRadius = 6
+            val gxMin = (bx.toInt() - gridRadius).coerceAtLeast(0)
+            val gxMax = (bx.toInt() + sz.toInt() + gridRadius).coerceAtMost(gameState.worldWidth)
+            val gyMin = (by.toInt() - gridRadius).coerceAtLeast(0)
+            val gyMax = (by.toInt() + sz.toInt() + gridRadius).coerceAtMost(gameState.worldHeight)
+            val gridLineCol = Color(0x38FFF8DC)
+            for (gx in gxMin..gxMax) {
+                drawLine(
+                    color = gridLineCol,
+                    start = iso.project(gx.toFloat(), gyMin.toFloat(), 0.08f),
+                    end = iso.project(gx.toFloat(), gyMax.toFloat(), 0.08f),
+                    strokeWidth = 0.9f
+                )
+            }
+            for (gy in gyMin..gyMax) {
+                drawLine(
+                    color = gridLineCol,
+                    start = iso.project(gxMin.toFloat(), gy.toFloat(), 0.08f),
+                    end = iso.project(gxMax.toFloat(), gy.toFloat(), 0.08f),
+                    strokeWidth = 0.9f
+                )
+            }
             drawIsoQuad(iso, bx, by, bx + sz, by + sz, 0.12f, EmeraldPeace.copy(alpha = 0.25f), EmeraldPeace, 3.0f)
         }
         if (commandMode == CommandMode.PLANT_TREE) {

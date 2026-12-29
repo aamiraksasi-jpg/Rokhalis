@@ -109,7 +109,7 @@ fun DrawScope.drawIsoBuilding(
     val apex = iso.project((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, apexZ)
     val barW = (iso.tilePx * sz * 0.82f).coerceIn(30f, 84f)
 
-    if (b.isComplete && b.level > 1 && textMeasurer != null) {
+    if (selected && b.isComplete && b.level > 1 && textMeasurer != null) {
         val lx = apex.x + barW * 0.25f
         val ly = apex.y - 16f
         drawRoundRect(Color(0xEE1E1812), Offset(lx, ly), Size(25f, 15f), CornerRadius(4f, 4f))

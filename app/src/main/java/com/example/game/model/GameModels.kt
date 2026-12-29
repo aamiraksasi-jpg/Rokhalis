@@ -178,6 +178,56 @@ enum class GameDifficulty(val labelAr: String) {
     HARD("صعب")
 }
 
+enum class EnemyPersonality(
+    val labelAr: String,
+    val reserveRatio: Float,
+    val retreatCasualtyRatio: Float,
+    val minStrengthRatio: Float,
+    val minArmyMult: Float,
+    val attackIntervalMult: Float,
+    val resourceWeightMult: Float,
+    val weaknessWeightMult: Float,
+    val towerTargetCount: Int,
+    val prefersMarket: Boolean
+) {
+    AGGRESSIVE(
+        labelAr = "مهاجم",
+        reserveRatio = 0.25f,
+        retreatCasualtyRatio = 0.62f,
+        minStrengthRatio = 0.60f,
+        minArmyMult = 0.85f,
+        attackIntervalMult = 0.85f,
+        resourceWeightMult = 0.8f,
+        weaknessWeightMult = 1.45f,
+        towerTargetCount = 2,
+        prefersMarket = false
+    ),
+    DEFENSIVE(
+        labelAr = "مدافع",
+        reserveRatio = 0.50f,
+        retreatCasualtyRatio = 0.38f,
+        minStrengthRatio = 1.00f,
+        minArmyMult = 1.35f,
+        attackIntervalMult = 1.30f,
+        resourceWeightMult = 0.7f,
+        weaknessWeightMult = 1.0f,
+        towerTargetCount = 3,
+        prefersMarket = false
+    ),
+    MERCHANT(
+        labelAr = "تاجر",
+        reserveRatio = 0.40f,
+        retreatCasualtyRatio = 0.42f,
+        minStrengthRatio = 0.85f,
+        minArmyMult = 1.20f,
+        attackIntervalMult = 1.15f,
+        resourceWeightMult = 2.4f,
+        weaknessWeightMult = 1.2f,
+        towerTargetCount = 2,
+        prefersMarket = true
+    )
+}
+
 enum class ResearchType(val labelAr: String, val category: ResearchCategory) {
     WORKER_EFFICIENCY("كفاءة العمال", ResearchCategory.ECONOMY),
     AGRICULTURE_YIELD("إنتاجية الزراعة", ResearchCategory.ECONOMY),
@@ -419,7 +469,8 @@ data class UnitEntity(
     val attackMoveX: Float? = null,
     val attackMoveY: Float? = null,
     val isAttackMoving: Boolean = false,
-    val ownerKingdomId: String = ""
+    val ownerKingdomId: String = "",
+    val manuallyStopped: Boolean = false
 ) {
     val effectiveKingdomId: String get() = effectiveKingdomId(faction, ownerKingdomId)
 }
@@ -521,7 +572,8 @@ data class EnemyKingdomProfile(
     val stagingY: Float? = null,
     val initialWaveSize: Int = 0,
     val activeAttackerIds: List<String> = emptyList(),
-    val rallyCompleted: Boolean = false
+    val rallyCompleted: Boolean = false,
+    val personality: EnemyPersonality = EnemyPersonality.AGGRESSIVE
 )
 
 @JsonClass(generateAdapter = true)
@@ -673,7 +725,9 @@ data class GameState(
     val detectedIntel: List<DetectedEnemyIntel> = emptyList(),
     val battleLog: List<BattleLogEntry> = emptyList(),
     val threatenedSettlementIds: List<String> = emptyList(),
-    val activeBattlePoints: List<Vec2> = emptyList()
+    val activeBattlePoints: List<Vec2> = emptyList(),
+    val autoWorkEnabled: Boolean = true,
+    val armyGroups: List<ArmyGroup> = emptyList()
 ) {
     fun kingdom(faction: Faction): KingdomState =
         if (faction == Faction.PLAYER) playerKingdom else enemyKingdom
@@ -706,3 +760,9 @@ enum class CommandMode {
     SET_RALLY_POINT,
     PLANT_TREE
 }
+
+@JsonClass(generateAdapter = true)
+data class ArmyGroup(
+    val slot: Int,
+    val unitIds: List<String> = emptyList()
+)

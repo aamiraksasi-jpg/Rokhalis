@@ -10,6 +10,7 @@ import com.example.game.data.SaveManager
 import com.example.game.data.SaveSlotEntity
 import com.example.game.engine.RocManager
 import com.example.game.engine.WorldManager
+import com.example.game.model.ArmyGroup
 import com.example.game.model.AttackPriority
 import com.example.game.model.BuildingType
 import com.example.game.model.CommandMode
@@ -85,7 +86,8 @@ data class HudUiState(
     val pendingWarWarning: PendingDeploymentAction? = null,
     val activePanel: ActivePanel = ActivePanel.NONE,
     val toastAr: String? = null,
-    val simSpeed: Float = 1.0f
+    val simSpeed: Float = 1.0f,
+    val attackAlertCycleIndex: Int = 0
 )
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
@@ -572,13 +574,38 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // 2. If units are currently selected, tapping a resource node or farm assigns workers; damaged friendly building repairs; enemy attacks; ground moves
+        // 2. If units are currently selected: enemy unit attacks (priority over nearby nodes),
+        //    damaged friendly building repairs, farm assigns worker, resource node gathers, enemy building attacks
         if (st.selectedUnitIds.isNotEmpty()) {
-            val clickedNode = gs.resourceNodes.find { hypot(it.tileX + 0.5f - worldX, it.tileY + 0.5f - worldY) < 1.15f }
             val hasWorkers = gs.units.any { it.id in st.selectedUnitIds && it.type == UnitType.WORKER }
-            if (clickedNode != null && hasWorkers) {
-                val next = worldManager.unitManager.issueGatherOrder(gs, st.selectedUnitIds, clickedNode.id)
-                _uiState.update { it.copy(gameState = next, selectedResourceNodeId = clickedNode.id, toastAr = next.statusMessageAr) }
+
+            val enemyUnit = gs.units.find {
+                it.faction == Faction.ENEMY && it.activity != UnitActivity.LOADED_IN_ROC &&
+                    hypot(it.x - worldX, it.y - worldY) < 1.15f
+            }
+            if (enemyUnit != null) {
+                val protected = worldManager.peaceWarManager.isUnitProtected(gs, enemyUnit)
+                if (!protected && shouldWarnBeforeExternalDeploy(gs, st.selectedUnitIds, enemyUnit.x, enemyUnit.y)) {
+                    _uiState.update {
+                        it.copy(pendingWarWarning = PendingDeploymentAction.AttackEntity(st.selectedUnitIds, enemyUnit.id, enemyUnit.x, enemyUnit.y))
+                    }
+                    return
+                }
+                val next = worldManager.unitManager.issueAttackOrder(gs, st.selectedUnitIds, enemyUnit.id, enemyUnit.x, enemyUnit.y)
+                soundManager.play(RtsSound.ORDER_ATTACK)
+                _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+                return
+            }
+
+            val damagedFriendly = gs.buildings.find {
+                it.faction == Faction.PLAYER && it.isComplete && it.hp < it.maxHp &&
+                    worldX in (it.tileX.toFloat())..(it.tileX + it.sizeTiles.toFloat()) &&
+                    worldY in (it.tileY.toFloat())..(it.tileY + it.sizeTiles.toFloat())
+            }
+            if (damagedFriendly != null && hasWorkers) {
+                val next = worldManager.unitManager.issueRepairOrder(gs, st.selectedUnitIds, damagedFriendly.id)
+                soundManager.play(RtsSound.ORDER_MOVE)
+                _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
                 return
             }
 
@@ -590,35 +617,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             if (clickedFarm != null && hasWorkers) {
                 val workerId = gs.units.first { it.id in st.selectedUnitIds && it.type == UnitType.WORKER }.id
                 val next = worldManager.agricultureManager.assignWorkerToFarm(gs, workerId, clickedFarm.id)
+                soundManager.play(RtsSound.ORDER_MOVE)
                 _uiState.update { it.copy(gameState = next, toastAr = "تم تعيين عامل للزراعة والحصاد") }
                 return
             }
 
-            val damagedFriendly = gs.buildings.find {
-                it.faction == Faction.PLAYER && it.isComplete && it.hp < it.maxHp &&
-                    worldX in (it.tileX.toFloat())..(it.tileX + it.sizeTiles.toFloat()) &&
-                    worldY in (it.tileY.toFloat())..(it.tileY + it.sizeTiles.toFloat())
-            }
-            if (damagedFriendly != null && hasWorkers) {
-                val next = worldManager.unitManager.issueRepairOrder(gs, st.selectedUnitIds, damagedFriendly.id)
-                _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
-                return
-            }
-
-            val enemyUnit = gs.units.find {
-                it.faction == Faction.ENEMY && it.activity != UnitActivity.LOADED_IN_ROC &&
-                    hypot(it.x - worldX, it.y - worldY) < 1.0f
-            }
-            if (enemyUnit != null) {
-                val protected = worldManager.peaceWarManager.isUnitProtected(gs, enemyUnit)
-                if (!protected && shouldWarnBeforeExternalDeploy(gs, st.selectedUnitIds, enemyUnit.x, enemyUnit.y)) {
-                    _uiState.update {
-                        it.copy(pendingWarWarning = PendingDeploymentAction.AttackEntity(st.selectedUnitIds, enemyUnit.id, enemyUnit.x, enemyUnit.y))
-                    }
-                    return
-                }
-                val next = worldManager.unitManager.issueAttackOrder(gs, st.selectedUnitIds, enemyUnit.id, enemyUnit.x, enemyUnit.y)
-                _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+            val clickedNode = gs.resourceNodes.find { hypot(it.tileX + 0.5f - worldX, it.tileY + 0.5f - worldY) < 1.15f }
+            if (clickedNode != null && hasWorkers) {
+                val next = worldManager.unitManager.issueGatherOrder(gs, st.selectedUnitIds, clickedNode.id)
+                soundManager.play(RtsSound.ORDER_MOVE)
+                _uiState.update { it.copy(gameState = next, selectedResourceNodeId = clickedNode.id, toastAr = next.statusMessageAr) }
                 return
             }
 
@@ -636,6 +644,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     return
                 }
                 val next = worldManager.unitManager.issueAttackOrder(gs, st.selectedUnitIds, enemyBld.id, enemyBld.centerX, enemyBld.centerY)
+                soundManager.play(RtsSound.ORDER_ATTACK)
                 _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
                 return
             }
@@ -1195,6 +1204,143 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val next = worldManager.formAllianceWithKingdom(gs, allyKingdomId, sharedEnemyId)
         soundManager.play(RtsSound.PEACE_CHORD)
         _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun toggleAutoWork() {
+        val gs = _uiState.value.gameState ?: return
+        val nextEnabled = !gs.autoWorkEnabled
+        soundManager.play(RtsSound.SELECT)
+        _uiState.update {
+            it.copy(
+                gameState = gs.copy(autoWorkEnabled = nextEnabled),
+                toastAr = if (nextEnabled) "تم تفعيل العمل التلقائي حسب أقل مورد" else "تم إيقاف العمل التلقائي للعمال"
+            )
+        }
+    }
+
+    fun repairBuildingWithWorker(buildingId: String) {
+        val gs = _uiState.value.gameState ?: return
+        val b = gs.buildings.find { it.id == buildingId && it.faction == Faction.PLAYER && it.isComplete && it.hp < it.maxHp } ?: return
+        val worker = worldManager.unitManager.getIdleWorkers(gs, Faction.PLAYER)
+            .minByOrNull { hypot(it.x - b.centerX, it.y - b.centerY) }
+            ?: gs.units.filter { it.faction == Faction.PLAYER && it.type == UnitType.WORKER && it.activity != UnitActivity.LOADED_IN_ROC }
+                .minByOrNull { hypot(it.x - b.centerX, it.y - b.centerY) }
+        if (worker == null) {
+            showToast("لا يوجد عامل متاح للإصلاح")
+            return
+        }
+        val next = worldManager.unitManager.issueRepairOrder(gs, setOf(worker.id), buildingId)
+        soundManager.play(RtsSound.ORDER_MOVE)
+        _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+    }
+
+    fun saveArmyGroup(slot: Int) {
+        val st = _uiState.value
+        val gs = st.gameState ?: return
+        val selectedMilitary = gs.units
+            .filter { it.id in st.selectedUnitIds && it.faction == Faction.PLAYER && it.type.isMilitary && it.hp > 0f }
+            .map { it.id }
+        val filtered = gs.armyGroups.filter { it.slot != slot }
+        val updatedGroups = if (selectedMilitary.isNotEmpty()) {
+            (filtered + ArmyGroup(slot = slot, unitIds = selectedMilitary)).sortedBy { it.slot }
+        } else {
+            filtered.sortedBy { it.slot }
+        }
+        soundManager.play(RtsSound.SELECT)
+        _uiState.update {
+            it.copy(
+                gameState = gs.copy(armyGroups = updatedGroups),
+                toastAr = if (selectedMilitary.isNotEmpty()) "تم حفظ المجموعة $slot (${selectedMilitary.size} جندي)" else "تم مسح المجموعة $slot"
+            )
+        }
+    }
+
+    fun handleArmyGroupTap(slot: Int) {
+        val st = _uiState.value
+        val gs = st.gameState ?: return
+        val aliveMilitaryIds = gs.units
+            .filter { it.faction == Faction.PLAYER && it.type.isMilitary && it.hp > 0f }
+            .map { it.id }
+            .toSet()
+        val group = gs.armyGroups.find { it.slot == slot }
+        val validIds = group?.unitIds?.filter { it in aliveMilitaryIds }?.toSet().orEmpty()
+
+        if (validIds.isEmpty()) {
+            val selectedMilitary = st.selectedUnitIds.filter { it in aliveMilitaryIds }
+            if (selectedMilitary.isNotEmpty()) {
+                saveArmyGroup(slot)
+            } else {
+                showToast("حدد جنودًا ثم اضغط على المجموعة $slot لحفظهم")
+            }
+            return
+        }
+
+        // Prune dead IDs if any changed
+        val prunedGameState = if (group != null && validIds.size != group.unitIds.size) {
+            gs.copy(armyGroups = (gs.armyGroups.filter { it.slot != slot } + ArmyGroup(slot, validIds.toList())).sortedBy { it.slot })
+        } else gs
+
+        val alreadySelected = st.selectedUnitIds == validIds
+        val units = prunedGameState.units.filter { it.id in validIds && it.activity != UnitActivity.LOADED_IN_ROC }
+        val nextCam = if (alreadySelected && units.isNotEmpty()) {
+            st.camera.copy(
+                centerX = units.map { it.x }.average().toFloat(),
+                centerY = units.map { it.y }.average().toFloat()
+            )
+        } else st.camera
+
+        soundManager.play(RtsSound.SELECT)
+        _uiState.update {
+            it.copy(
+                gameState = prunedGameState,
+                selectedUnitIds = validIds,
+                selectedBuildingId = null,
+                selectedResourceNodeId = null,
+                selectedRoc = false,
+                camera = nextCam,
+                toastAr = "المجموعة $slot (${validIds.size} جندي)"
+            )
+        }
+    }
+
+    fun jumpToActiveAttack() {
+        val st = _uiState.value
+        val gs = st.gameState ?: return
+        val criticalAlerts = gs.warAlerts.filter { it.isActive && it.type.severity >= 3 }
+        if (criticalAlerts.isNotEmpty()) {
+            val idx = st.attackAlertCycleIndex % criticalAlerts.size
+            val alert = criticalAlerts[idx]
+            soundManager.play(RtsSound.ALERT_WARNING)
+            _uiState.update {
+                it.copy(
+                    activePanel = ActivePanel.NONE,
+                    attackAlertCycleIndex = (idx + 1) % criticalAlerts.size,
+                    camera = it.camera.copy(
+                        centerX = alert.worldX.coerceIn(2f, gs.worldWidth - 2f),
+                        centerY = alert.worldY.coerceIn(2f, gs.worldHeight - 2f)
+                    ),
+                    selectedSettlementId = alert.settlementId ?: it.selectedSettlementId,
+                    toastAr = alert.messageAr
+                )
+            }
+            return
+        }
+        if (gs.activeBattlePoints.isNotEmpty()) {
+            val idx = st.attackAlertCycleIndex % gs.activeBattlePoints.size
+            val bp = gs.activeBattlePoints[idx]
+            soundManager.play(RtsSound.ALERT_WARNING)
+            _uiState.update {
+                it.copy(
+                    activePanel = ActivePanel.NONE,
+                    attackAlertCycleIndex = (idx + 1) % gs.activeBattlePoints.size,
+                    camera = it.camera.copy(
+                        centerX = bp.x.coerceIn(2f, gs.worldWidth - 2f),
+                        centerY = bp.y.coerceIn(2f, gs.worldHeight - 2f)
+                    ),
+                    toastAr = "موقع الاشتباك النشط"
+                )
+            }
+        }
     }
 
     fun focusAlert(alertId: String) {

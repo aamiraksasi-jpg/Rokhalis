@@ -82,7 +82,10 @@ class UnitManager(
             val kingdom = state.kingdom(u.faction)
             val speedMult = 1f + kingdom.researchLevel(ResearchType.UNIT_SPEED) * 0.12f
             val moveSpeed = def.speed * speedMult
-            val gatherMult = resourceManager.gatherSpeedMultiplier(kingdom)
+            val difficultyGatherBonus = if (u.faction == Faction.ENEMY) {
+                GameConfig.AI_DIFFICULTY[state.difficulty]?.gatherBonus ?: 1.0f
+            } else 1.0f
+            val gatherMult = resourceManager.gatherSpeedMultiplier(kingdom) * difficultyGatherBonus
             val carryBonus = resourceManager.workerCarryBonus(kingdom)
 
             val anim = (u.animPhase + dt * (if (u.targetX != null) 7f else 2f)) % (Math.PI.toFloat() * 2f)
@@ -468,36 +471,79 @@ class UnitManager(
         val worldH = state.worldHeight
         val count = units.size
         if (count < 2) return
-        val maxCheck = minOf(count, 90)
-        for (i in 0 until maxCheck) {
+
+        // Spatial hash grid (cell size 1.5 tiles) keeps separation fast even with large armies
+        val cellSize = 1.5f
+        val buckets = HashMap<Long, MutableList<Int>>(count)
+        for (i in 0 until count) {
+            val u = units[i]
+            if (u.activity == UnitActivity.LOADED_IN_ROC) continue
+            val cx = (u.x / cellSize).toInt()
+            val cy = (u.y / cellSize).toInt()
+            val key = (cx.toLong() shl 32) or (cy.toLong() and 0xFFFFFFFFL)
+            buckets.getOrPut(key) { ArrayList(4) }.add(i)
+        }
+
+        val pushes = ArrayList<Pair<Float, Float>>(count)
+        for (i in 0 until count) {
             val a = units[i]
-            if (a.activity == UnitActivity.LOADED_IN_ROC) continue
+            if (a.activity == UnitActivity.LOADED_IN_ROC || a.activity == UnitActivity.HOLDING) {
+                pushes.add(0f to 0f)
+                continue
+            }
+            val aMilitary = a.type != UnitType.WORKER
+            val cx = (a.x / cellSize).toInt()
+            val cy = (a.y / cellSize).toInt()
             var px = 0f
             var py = 0f
-            for (j in 0 until maxCheck) {
-                if (i == j) continue
-                val b = units[j]
-                if (b.activity == UnitActivity.LOADED_IN_ROC) continue
-                val dx = a.x - b.x
-                val dy = a.y - b.y
-                val d2 = dx * dx + dy * dy
-                if (d2 in 0.0001f..0.42f) {
-                    val sq = kotlin.math.sqrt(d2)
-                    val push = (0.65f - sq) * 0.08f
-                    px += (dx / sq) * push
-                    py += (dy / sq) * push
+            for (ox in -1..1) {
+                for (oy in -1..1) {
+                    val key = ((cx + ox).toLong() shl 32) or ((cy + oy).toLong() and 0xFFFFFFFFL)
+                    val list = buckets[key] ?: continue
+                    for (j in list) {
+                        if (i == j) continue
+                        val b = units[j]
+                        val minDist = if (aMilitary && b.type != UnitType.WORKER) 0.98f else 0.78f
+                        val dx = a.x - b.x
+                        val dy = a.y - b.y
+                        val d2 = dx * dx + dy * dy
+                        if (d2 < minDist * minDist) {
+                            if (d2 < 0.0001f) {
+                                // Deterministic golden-angle spread breaks exact stacking
+                                val angle = (i * 2.39996f)
+                                px += kotlin.math.cos(angle) * 0.14f
+                                py += kotlin.math.sin(angle) * 0.14f
+                            } else {
+                                val sq = kotlin.math.sqrt(d2)
+                                val push = (minDist - sq) * 0.24f
+                                px += (dx / sq) * push
+                                py += (dy / sq) * push
+                            }
+                        }
+                    }
                 }
             }
-            if (px != 0f || py != 0f) {
-                val nx = (a.x + px).coerceIn(0.6f, worldW - 0.6f)
-                val ny = (a.y + py).coerceIn(0.6f, worldH - 0.6f)
-                val alreadyProtected = territoryManager.isInEnemyProtectedMainKingdom(state, a.faction, a.x, a.y)
-                val alreadyInFort = isBlockedByFortification(state, a.faction, a.x, a.y, a.effectiveKingdomId)
-                val entersProtected = !alreadyProtected && territoryManager.isInEnemyProtectedMainKingdom(state, a.faction, nx, ny)
-                val entersFort = !alreadyInFort && isBlockedByFortification(state, a.faction, nx, ny, a.effectiveKingdomId)
-                if (!entersProtected && !entersFort) {
-                    units[i] = a.copy(x = nx, y = ny)
-                }
+            val mag = hypot(px, py)
+            if (mag > 0.20f) {
+                val scale = 0.20f / mag
+                pushes.add((px * scale) to (py * scale))
+            } else {
+                pushes.add(px to py)
+            }
+        }
+
+        for (i in 0 until count) {
+            val (px, py) = pushes[i]
+            if (px == 0f && py == 0f) continue
+            val a = units[i]
+            val nx = (a.x + px).coerceIn(0.6f, worldW - 0.6f)
+            val ny = (a.y + py).coerceIn(0.6f, worldH - 0.6f)
+            val alreadyProtected = territoryManager.isInEnemyProtectedMainKingdom(state, a.faction, a.x, a.y)
+            val alreadyInFort = isBlockedByFortification(state, a.faction, a.x, a.y, a.effectiveKingdomId)
+            val entersProtected = !alreadyProtected && territoryManager.isInEnemyProtectedMainKingdom(state, a.faction, nx, ny)
+            val entersFort = !alreadyInFort && isBlockedByFortification(state, a.faction, nx, ny, a.effectiveKingdomId)
+            if (!entersProtected && !entersFort) {
+                units[i] = a.copy(x = nx, y = ny)
             }
         }
     }
@@ -558,7 +604,8 @@ class UnitManager(
                     targetX = finalPos.first,
                     targetY = finalPos.second,
                     targetEntityId = null,
-                    path = emptyList()
+                    path = emptyList(),
+                    manuallyStopped = false
                 )
             }
         }
@@ -609,7 +656,8 @@ class UnitManager(
                     targetX = finalPos.first,
                     targetY = finalPos.second,
                     targetEntityId = null,
-                    path = emptyList()
+                    path = emptyList(),
+                    manuallyStopped = false
                 )
             }
         }
@@ -637,7 +685,8 @@ class UnitManager(
                 targetEntityId = null,
                 targetX = null,
                 targetY = null,
-                path = emptyList()
+                path = emptyList(),
+                manuallyStopped = false
             )
         }
         return state.copy(units = updated, statusMessageAr = "أُمرت الوحدات بالثبات في مواقعها")
@@ -657,7 +706,8 @@ class UnitManager(
                 targetEntityId = null,
                 targetX = null,
                 targetY = null,
-                path = emptyList()
+                path = emptyList(),
+                manuallyStopped = u.type == UnitType.WORKER
             )
         }
         return state.copy(units = updated, statusMessageAr = "تم إيقاف الوحدات المحددة")
@@ -844,7 +894,8 @@ class UnitManager(
                     targetEntityId = buildingId,
                     targetX = b.centerX,
                     targetY = b.centerY,
-                    path = emptyList()
+                    path = emptyList(),
+                    manuallyStopped = false
                 )
             } else u
         }
@@ -873,7 +924,8 @@ class UnitManager(
                     targetEntityId = nodeId,
                     targetX = node.tileX + 0.5f,
                     targetY = node.tileY + 0.5f,
-                    path = emptyList()
+                    path = emptyList(),
+                    manuallyStopped = false
                 )
             } else u
         }
@@ -903,7 +955,8 @@ class UnitManager(
                     targetEntityId = targetId,
                     targetX = tx,
                     targetY = ty,
-                    path = emptyList()
+                    path = emptyList(),
+                    manuallyStopped = false
                 )
             } else u
         }

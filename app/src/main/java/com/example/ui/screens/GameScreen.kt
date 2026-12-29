@@ -5,7 +5,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -37,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,6 +95,7 @@ import com.example.ui.theme.ParchmentText
 import com.example.ui.theme.RoyalGold
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GameScreen(
     uiState: HudUiState,
@@ -190,6 +195,8 @@ fun GameScreen(
                     simSpeed = uiState.simSpeed,
                     isPaused = uiState.isPaused,
                     onIdleWorkersClick = { viewModel.selectNextIdleWorker() },
+                    autoWorkEnabled = gameState.autoWorkEnabled,
+                    onToggleAutoWork = { viewModel.toggleAutoWork() },
                     onDeclareWar = { viewModel.declareWar() },
                     onRequestPeace = { viewModel.requestPeace() },
                     onToggleSpeed = {
@@ -223,6 +230,106 @@ fun GameScreen(
                                 color = BrightGold,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                             )
+                        }
+                    }
+                }
+            }
+
+            // TOP-START: Floating attack alert icon jumping directly to active attack location
+            val activeAttackCount = gameState.warAlerts.count { it.isActive && it.type.severity >= 3 }
+            val hasBattleTarget = activeAttackCount > 0 || gameState.activeBattlePoints.isNotEmpty()
+            AnimatedVisibility(
+                visible = hasBattleTarget && uiState.activePanel == ActivePanel.NONE,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 48.dp, start = 2.dp)
+            ) {
+                Surface(
+                    onClick = { viewModel.jumpToActiveAttack() },
+                    color = CrimsonEnemy.copy(alpha = 0.88f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.5.dp, BrightGold),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("attack_alert_jump_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsActive,
+                            contentDescription = "انتقال إلى موقع الهجوم",
+                            tint = BrightGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        if (activeAttackCount > 0) {
+                            Text(
+                                "$activeAttackCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ParchmentText,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // BOTTOM-START (above toggle): Saved army groups 1..3 (tap to save/select/focus, long-press to overwrite/clear)
+            if (uiState.activePanel == ActivePanel.NONE) {
+                val aliveMilitaryIds = remember(gameState.units) {
+                    gameState.units
+                        .filter { it.faction == Faction.PLAYER && it.type.isMilitary && it.hp > 0f }
+                        .map { it.id }
+                        .toSet()
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(bottom = 56.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    listOf(1, 2, 3).forEach { slot ->
+                        val groupIds = gameState.armyGroups
+                            .find { it.slot == slot }
+                            ?.unitIds
+                            ?.filter { it in aliveMilitaryIds }
+                            .orEmpty()
+                        val populated = groupIds.isNotEmpty()
+                        val isGroupSelected = populated && uiState.selectedUnitIds == groupIds.toSet()
+                        Surface(
+                            color = when {
+                                isGroupSelected -> RoyalGold.copy(alpha = 0.85f)
+                                populated -> Color(0xAA101412)
+                                else -> Color(0x66101412)
+                            },
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                width = if (isGroupSelected) 1.6.dp else 1.dp,
+                                color = if (populated) BrightGold else Color(0x55D9C6A0)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    onClick = { viewModel.handleArmyGroupTap(slot) },
+                                    onLongClick = { viewModel.saveArmyGroup(slot) }
+                                )
+                                .testTag("army_group_btn_$slot")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (populated) "$slot•${groupIds.size}" else "$slot",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isGroupSelected) ObsidianSolid else if (populated) BrightGold else ParchmentText.copy(alpha = 0.7f),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -315,6 +422,7 @@ fun GameScreen(
                             onTrain = { uType -> viewModel.trainUnit(selectedBuilding.id, uType) },
                             onUpgrade = { viewModel.upgradeBuilding(selectedBuilding.id) },
                             onAssignFarmer = { viewModel.autoAssignWorkerToFarm(selectedBuilding.id) },
+                            onRepair = { viewModel.repairBuildingWithWorker(selectedBuilding.id) },
                             onOpenRocPanel = { viewModel.setPanel(ActivePanel.ROC) },
                             onSetRallyPoint = { viewModel.startRallyPointPlacement(selectedBuilding.id) },
                             onClearRallyPoint = { viewModel.clearRallyPoint(selectedBuilding.id) },
