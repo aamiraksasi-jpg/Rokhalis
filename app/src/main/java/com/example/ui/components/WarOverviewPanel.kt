@@ -139,15 +139,15 @@ fun WarOverviewPanel(
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.2.dp, BronzeBevel.copy(alpha = 0.7f)),
         modifier = Modifier
-            .widthIn(max = 290.dp)
-            .padding(6.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp)
             .testTag("war_overview_panel")
     ) {
         Column(
             modifier = Modifier
-                .padding(12.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Header
             Row(

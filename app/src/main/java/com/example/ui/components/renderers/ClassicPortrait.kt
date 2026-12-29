@@ -86,8 +86,8 @@ fun UnitPortrait(
         )
         drawClassicUnit(
             u = mock,
-            pos = Offset(this.size.width * 0.5f, this.size.height * 0.60f),
-            tilePx = this.size.width * 0.85f,
+            pos = Offset(this.size.width * 0.5f, this.size.height * 0.64f),
+            tilePx = this.size.width * 0.50f,
             selected = false,
             time = 0.2f
         )

@@ -42,10 +42,10 @@ fun DrawScope.drawClassicUnit(
     val dir = if (u.facingRight) 1f else -1f
     val outline = Color(0xFF1A1410)
     val rad = tilePx * when (u.type) {
-        UnitType.DEMOLITION -> 0.50f
-        UnitType.INFANTRY -> 0.47f
-        UnitType.ARCHER -> 0.45f
-        UnitType.WORKER -> 0.39f
+        UnitType.DEMOLITION -> 1.05f
+        UnitType.INFANTRY -> 0.99f
+        UnitType.ARCHER -> 0.95f
+        UnitType.WORKER -> 0.83f
     }
 
     // Raised selection ring on ground
@@ -108,17 +108,24 @@ fun DrawScope.drawClassicUnit(
 }
 
 private fun DrawScope.drawTorso3D(cx: Float, cy: Float, w: Float, h: Float, baseColor: Color, outline: Color) {
+    val left = cx - w * 0.5f
     drawRoundRect(
-        brush = Brush.horizontalGradient(
-            listOf(Light3D.sunlit(baseColor, 0.24f), baseColor, Light3D.shaded(baseColor, 0.36f)),
-            startX = cx - w * 0.5f,
-            endX = cx + w * 0.5f
-        ),
-        topLeft = Offset(cx - w * 0.5f, cy),
+        color = baseColor,
+        topLeft = Offset(left, cy),
         size = Size(w, h),
         cornerRadius = CornerRadius(6f, 6f)
     )
-    drawRoundRect(outline, Offset(cx - w * 0.5f, cy), Size(w, h), CornerRadius(6f, 6f), style = Stroke(1.4f))
+    drawRect(
+        color = Light3D.sunlit(baseColor, 0.24f),
+        topLeft = Offset(left + 1f, cy + 1f),
+        size = Size(w * 0.34f, (h - 2f).coerceAtLeast(1f))
+    )
+    drawRect(
+        color = Light3D.shaded(baseColor, 0.34f),
+        topLeft = Offset(cx + w * 0.16f, cy + 1f),
+        size = Size(w * 0.34f - 1f, (h - 2f).coerceAtLeast(1f))
+    )
+    drawRoundRect(outline, Offset(left, cy), Size(w, h), CornerRadius(6f, 6f), style = Stroke(1.4f))
 }
 
 private fun DrawScope.drawWorkerFigure3D(
@@ -143,15 +150,16 @@ private fun DrawScope.drawWorkerFigure3D(
     drawLine(Color(0xFF4E342E), Offset(cx - rad * 0.44f, cy + rad * 0.08f), Offset(cx + rad * 0.44f, cy + rad * 0.08f), strokeWidth = 2.4f)
 
     // Shaded 3D head & wide-brim straw cap
-    drawSphere3D(Offset(cx, cy - rad * 0.62f), radius = rad * 0.35f, color = Color(0xFFE5BC95), outlineColor = outline)
+    drawSphereFast(Offset(cx, cy - rad * 0.62f), radius = rad * 0.35f, color = Color(0xFFE5BC95), outlineColor = outline)
     drawOval(
-        brush = Brush.linearGradient(
-            listOf(Color(0xFFD9B875), Color(0xFF8C6B32)),
-            Offset(cx - rad * 0.56f, cy - rad * 0.96f),
-            Offset(cx + rad * 0.56f, cy - rad * 0.62f)
-        ),
+        color = Color(0xFFD9B875),
         topLeft = Offset(cx - rad * 0.58f, cy - rad * 0.96f),
         size = Size(rad * 1.16f, rad * 0.34f)
+    )
+    drawOval(
+        color = Color(0x888C6B32),
+        topLeft = Offset(cx - rad * 0.05f, cy - rad * 0.88f),
+        size = Size(rad * 0.60f, rad * 0.22f)
     )
     drawArc(teamBright, startAngle = 180f, sweepAngle = 180f, useCenter = true, topLeft = Offset(cx - rad * 0.34f, cy - rad * 1.08f), size = Size(rad * 0.68f, rad * 0.46f))
     drawOval(outline, Offset(cx - rad * 0.58f, cy - rad * 0.96f), Size(rad * 1.16f, rad * 0.34f), style = Stroke(1.1f))
@@ -163,13 +171,13 @@ private fun DrawScope.drawWorkerFigure3D(
         when (u.carryingType) {
             ResourceType.WOOD -> {
                 drawExtrudedBox3D(bx - rad * 0.46f, by - rad * 0.10f, rad * 0.92f, rad * 0.28f, rad * 0.22f, Color(0xFF6D4C41), sideDepth = 3f, drawShadow = false)
-                drawSphere3D(Offset(bx + dir * rad * 0.40f, by - rad * 0.08f), radius = rad * 0.18f, color = Color(0xFFD2AC78))
+                drawSphereFast(Offset(bx + dir * rad * 0.40f, by - rad * 0.08f), radius = rad * 0.18f, color = Color(0xFFD2AC78))
             }
             ResourceType.GOLD -> {
                 drawExtrudedBox3D(bx - rad * 0.36f, by - rad * 0.12f, rad * 0.72f, rad * 0.30f, rad * 0.24f, Color(0xFF8C6239), sideDepth = 3f, drawShadow = false)
-                drawSphere3D(Offset(bx, by - rad * 0.24f), radius = rad * 0.24f, color = BrightGold, highlightAmount = 0.75f)
+                drawSphereFast(Offset(bx, by - rad * 0.24f), radius = rad * 0.24f, color = BrightGold, highlightAmount = 0.75f)
             }
-            ResourceType.FOOD -> drawSphere3D(Offset(bx, by - rad * 0.10f), radius = rad * 0.36f, color = Color(0xFFE0B44C), outlineColor = outline)
+            ResourceType.FOOD -> drawSphereFast(Offset(bx, by - rad * 0.10f), radius = rad * 0.36f, color = Color(0xFFE0B44C), outlineColor = outline)
             ResourceType.STONE -> drawExtrudedBox3D(bx - rad * 0.36f, by - rad * 0.12f, rad * 0.72f, rad * 0.34f, rad * 0.24f, Color(0xFFB5B2A8), sideDepth = 3f, drawShadow = false)
             ResourceType.IRON, ResourceType.COPPER, ResourceType.COAL -> {
                 val oreColor = when (u.carryingType) {
@@ -177,7 +185,7 @@ private fun DrawScope.drawWorkerFigure3D(
                     ResourceType.COPPER -> Color(0xFFDF824C)
                     else -> Color(0xFF45403C)
                 }
-                drawSphere3D(Offset(bx, by - rad * 0.10f), radius = rad * 0.32f, color = oreColor, outlineColor = outline, highlightAmount = 0.6f)
+                drawSphereFast(Offset(bx, by - rad * 0.10f), radius = rad * 0.32f, color = oreColor, outlineColor = outline, highlightAmount = 0.6f)
             }
         }
         return
@@ -227,7 +235,7 @@ private fun DrawScope.drawInfantryFigure3D(
     drawRect(teamColor, Offset(cx - rad * 0.32f, cy - rad * 0.18f), Size(rad * 0.64f, rad * 0.72f))
 
     // Volumetric spherical steel helm with bright specular highlight + flowing plume
-    drawSphere3D(Offset(cx, cy - rad * 0.64f), radius = rad * 0.43f, color = Color(0xFFCFD8DC), outlineColor = outline, highlightAmount = 0.72f)
+    drawSphereFast(Offset(cx, cy - rad * 0.64f), radius = rad * 0.43f, color = Color(0xFFCFD8DC), outlineColor = outline, highlightAmount = 0.72f)
     val plume = Path().apply {
         moveTo(cx, cy - rad * 1.04f)
         quadraticTo(cx - dir * rad * 0.54f, cy - rad * 1.32f, cx - dir * rad * 0.72f, cy - rad * 0.78f)
@@ -243,14 +251,15 @@ private fun DrawScope.drawInfantryFigure3D(
     val sx = cx - dir * rad * 0.70f - sw * 0.5f
     val sy = cy - rad * 0.26f
     drawRoundRect(
-        brush = Brush.linearGradient(
-            listOf(Light3D.sunlit(teamColor, 0.26f), teamColor, Light3D.shaded(teamColor, 0.36f)),
-            Offset(sx, sy),
-            Offset(sx + sw, sy + sh)
-        ),
+        color = teamColor,
         topLeft = Offset(sx, sy),
         size = Size(sw, sh),
         cornerRadius = CornerRadius(6f, 6f)
+    )
+    drawRect(
+        color = Light3D.sunlit(teamColor, 0.24f),
+        topLeft = Offset(sx + 1f, sy + 1f),
+        size = Size(sw * 0.46f, (sh - 2f).coerceAtLeast(1f))
     )
     drawRoundRect(BrightGold, Offset(sx, sy), Size(sw, sh), CornerRadius(6f, 6f), style = Stroke(1.9f))
     drawLine(BrightGold, Offset(sx + sw * 0.5f, sy + 3f), Offset(sx + sw * 0.5f, sy + sh - 3f), strokeWidth = 1.8f)
@@ -286,11 +295,7 @@ private fun DrawScope.drawArcherFigure3D(
 
     drawTorso3D(cx, cy - rad * 0.26f, rad * 1.02f, rad * 0.96f, Color(0xFF3E6837), outline)
     drawRoundRect(
-        brush = Brush.horizontalGradient(
-            listOf(Light3D.sunlit(teamColor, 0.24f), teamColor, Light3D.shaded(teamColor, 0.30f)),
-            cx - rad * 0.58f,
-            cx + rad * 0.58f
-        ),
+        color = teamColor,
         topLeft = Offset(cx - rad * 0.58f, cy - rad * 0.30f),
         size = Size(rad * 1.16f, rad * 0.38f),
         cornerRadius = CornerRadius(5f, 5f)
@@ -308,7 +313,7 @@ private fun DrawScope.drawArcherFigure3D(
         lineTo(cx - dir * rad * 0.44f, cy - rad * 0.26f)
         close()
     }
-    drawPath(hood, brush = Brush.linearGradient(listOf(Light3D.sunlit(teamColor, 0.26f), teamColor, Light3D.shaded(teamColor, 0.36f)), Offset(cx - rad * 0.5f, cy - rad * 0.86f), Offset(cx + rad * 0.4f, cy - rad * 0.2f)))
+    drawPath(hood, color = teamColor)
     drawPath(hood, color = teamBright, style = Stroke(1.1f))
 
     // Recurve longbow + nocked arrow
@@ -325,7 +330,7 @@ private fun DrawScope.drawArcherFigure3D(
     )
     drawLine(Color.White.copy(alpha = 0.9f), Offset(bowX + dir * (rad * 0.10f - drawPull), cy - rad * 0.80f), Offset(bowX + dir * (rad * 0.10f - drawPull), cy + rad * 0.80f), strokeWidth = 1.4f)
     drawLine(Color(0xFFECEFF1), Offset(cx + dir * rad * 0.10f, cy), Offset(bowX + dir * rad * 1.12f, cy), strokeWidth = 2.2f)
-    drawSphere3D(Offset(bowX + dir * rad * 1.12f, cy), radius = 2.8f, color = BrightGold)
+    drawSphereFast(Offset(bowX + dir * rad * 1.12f, cy), radius = 2.8f, color = BrightGold)
 }
 
 private fun DrawScope.drawDemolitionFigure3D(
@@ -347,12 +352,12 @@ private fun DrawScope.drawDemolitionFigure3D(
     drawRect(teamColor, Offset(cx - rad * 0.72f, cy - rad * 0.10f), Size(rad * 1.44f, rad * 0.28f))
 
     // Volumetric metallic siege helm
-    drawSphere3D(Offset(cx, cy - rad * 0.56f), radius = rad * 0.44f, color = Color(0xFF90A4AE), outlineColor = outline, highlightAmount = 0.65f)
+    drawSphereFast(Offset(cx, cy - rad * 0.56f), radius = rad * 0.44f, color = Color(0xFF90A4AE), outlineColor = outline, highlightAmount = 0.65f)
     drawLine(outline, Offset(cx - rad * 0.26f, cy - rad * 0.54f), Offset(cx + rad * 0.26f, cy - rad * 0.54f), strokeWidth = 2.6f)
 
     // Glowing cylindrical powder keg strapped to chest
     drawCylinder3D(cx, cy + rad * 0.58f, rad * 0.40f, rad * 0.40f, rad * 0.50f, bodyColor = Color(0xFFE65100), capColor = RoyalGold, drawShadow = false)
-    drawSphere3D(Offset(cx, cy + rad * 0.04f), radius = rad * 0.18f, color = Color(0xFFFFEE58), highlightAmount = 0.85f)
+    drawSphereFast(Offset(cx, cy + rad * 0.04f), radius = rad * 0.18f, color = Color(0xFFFFEE58), highlightAmount = 0.85f)
 
     val pivot = Offset(cx + dir * rad * 0.38f, cy + rad * 0.36f)
     rotate(degrees = swingAngle, pivot = pivot) {

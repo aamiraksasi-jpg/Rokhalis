@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -51,16 +52,16 @@ fun TerrainType.isWater(): Boolean = this == TerrainType.RIVER || this == Terrai
 fun terrainElevation(tile: TerrainType, tx: Int, ty: Int): Float = when (tile) {
     TerrainType.RIVER, TerrainType.LAKE -> -0.26f
     TerrainType.AGRICULTURAL -> 0.0f
-    TerrainType.GRASSLAND -> 0.02f + (sin(tx * 0.28f + ty * 0.22f) * 0.04f).coerceAtLeast(0f)
-    TerrainType.FOREST -> 0.05f
-    TerrainType.ROCKY -> 0.16f
+    TerrainType.GRASSLAND -> 0.02f
+    TerrainType.FOREST -> 0.04f
+    TerrainType.ROCKY -> 0.14f
     TerrainType.MOUNTAIN -> 0.26f
 }
 
 /**
  * Draws a single 3D isometric terrain diamond tile prism with exposed vertical cliff skirts
- * whenever a tile is higher than its southern/eastern neighbor (creating unmistakable 3D terrain steps
- * and sunken river trenches!). Drawn in back-to-front (tx + ty) order.
+ * whenever a tile is higher than its southern/eastern neighbor. Terrain coloring is smooth and
+ * continuous (zero checkerboard square contrast); subtle tile contrast appears only when placing a building.
  */
 fun DrawScope.drawIsoTerrainTile(
     iso: IsoProjector,
@@ -72,31 +73,30 @@ fun DrawScope.drawIsoTerrainTile(
     southTerrain: TerrainType,
     eastTerrain: TerrainType,
     northTerrain: TerrainType,
-    westTerrain: TerrainType
+    westTerrain: TerrainType,
+    showPlacementTile: Boolean = false
 ) {
     val elev = terrainElevation(tile, tx, ty)
     val hash = ((tx * 73856093) xor (ty * 19349663)) and 0xFF
-    val subtle = hash / 255f
-    val hill = (sin(tx * 0.34f + ty * 0.21f) * 0.5f + cos(tx * 0.17f - ty * 0.38f) * 0.5f)
+    // Low-frequency smooth rolling hill wave so adjacent tiles blend seamlessly without square edges
+    val hill = (sin(tx * 0.18f + ty * 0.14f) * 0.55f + cos(tx * 0.11f - ty * 0.20f) * 0.45f)
 
     val base = when (tile) {
-        TerrainType.GRASSLAND -> when {
-            subtle > 0.72f -> Color(0xFF6B9949)
-            subtle > 0.44f -> Color(0xFF628E42)
-            subtle > 0.18f -> Color(0xFF5B853E)
-            else -> Color(0xFF669245)
-        }
-        TerrainType.FOREST -> if (subtle > 0.5f) Color(0xFF3E6831) else Color(0xFF345B2A)
-        TerrainType.AGRICULTURAL -> if (subtle > 0.5f) AgriSoil else Color(0xFF8F8341)
-        TerrainType.ROCKY -> if (subtle > 0.5f) RockyGround else Color(0xFF79756B)
+        TerrainType.GRASSLAND -> Color(0xFF638E43)
+        TerrainType.FOREST -> Color(0xFF39612D)
+        TerrainType.AGRICULTURAL -> AgriSoil
+        TerrainType.ROCKY -> RockyGround
         TerrainType.MOUNTAIN -> Color(0xFF57524A)
         TerrainType.RIVER -> WaterDeep
         TerrainType.LAKE -> Color(0xFF1E6078)
     }
 
-    val topColor = if (tile.isWater()) base else {
-        if (hill > 0.08f) Light3D.sunlit(base, hill * 0.16f)
-        else Light3D.shaded(base, -hill * 0.18f)
+    var topColor = if (tile.isWater()) base else {
+        if (hill > 0f) Light3D.sunlit(base, hill * 0.14f)
+        else Light3D.shaded(base, -hill * 0.16f)
+    }
+    if (showPlacementTile && !tile.isWater() && ((tx + ty) and 1) == 0) {
+        topColor = Light3D.sunlit(topColor, 0.08f)
     }
 
     val x0 = tx.toFloat()
@@ -134,8 +134,8 @@ fun DrawScope.drawIsoTerrainTile(
         }
     }
 
-    // Seamless overlapping diamond top cap (eliminates all tile grid seams completely)
-    drawIsoQuad(iso, x0, y0, x1, y1, elev, topColor, expandPx = 1.6f)
+    // Generously overlapped diamond top cap completely eliminates anti-aliasing tile seams
+    drawIsoQuad(iso, x0, y0, x1, y1, elev, topColor, expandPx = 2.6f)
 
     // Back-edge recessed shadow inside water trenches along N/W borders
     if (tile.isWater()) {
@@ -175,7 +175,7 @@ fun DrawScope.drawIsoTerrainTile(
                 drawLine(Color(0xFF8EC25E).copy(alpha = 0.68f), center, Offset(center.x - 4f + sway, center.y - iso.tilePx * 0.16f), strokeWidth = 1.6f)
                 drawLine(Color(0xFF70A446).copy(alpha = 0.68f), center, Offset(center.x + 3f + sway, center.y - iso.tilePx * 0.13f), strokeWidth = 1.5f)
             } else if (hash % 31 == 0) {
-                drawSphere3D(Offset(center.x + 4f, center.y - 2f), radius = iso.tilePx * 0.05f, color = Color(0xFFFFF176), alpha = 0.85f)
+                drawCircle(Color(0xFFFFF176).copy(alpha = 0.85f), radius = iso.tilePx * 0.05f, center = Offset(center.x + 4f, center.y - 2f))
             }
         }
         TerrainType.FOREST -> {
@@ -262,7 +262,7 @@ private fun DrawScope.drawVariedRocks3D(
                 val r = tilePx * (0.06f + ((hash3 + k * 29) % 100) / 100f * 0.09f)
                 val sc = Offset(p.x + ox, p.y + oy)
                 drawCastShadowOval3D(sc.x, sc.y + r * 0.35f, r * 1.1f, r * 0.48f, offsetX = r * 0.4f, alpha = 0.30f)
-                drawSphere3D(Offset(sc.x, sc.y - r * 0.35f), radius = r, color = stoneTones[(hash + k) % stoneTones.size], highlightAmount = 0.34f)
+                drawSphereFast(Offset(sc.x, sc.y - r * 0.35f), radius = r, color = stoneTones[(hash + k) % stoneTones.size], highlightAmount = 0.34f)
             }
         }
         else -> {
@@ -341,9 +341,18 @@ fun DrawScope.drawClassicMountainPeak3D(
 fun DrawScope.drawKingdomDirtRoads(
     gameState: GameState,
     toScreen: (Float, Float) -> Offset,
-    tilePx: Float
+    tilePx: Float,
+    minTx: Int = 0,
+    maxTx: Int = gameState.worldWidth,
+    minTy: Int = 0,
+    maxTy: Int = gameState.worldHeight
 ) {
     fun roadBetween(ax: Float, ay: Float, bx: Float, by: Float, widthTiles: Float) {
+        val segMinX = minOf(ax, bx)
+        val segMaxX = maxOf(ax, bx)
+        val segMinY = minOf(ay, by)
+        val segMaxY = maxOf(ay, by)
+        if (segMaxX < minTx - 2 || segMinX > maxTx + 2 || segMaxY < minTy - 2 || segMinY > maxTy + 2) return
         val a = toScreen(ax, ay)
         val b = toScreen(bx, by)
         drawLine(DirtRoadEdge.copy(alpha = 0.45f), a, b, strokeWidth = (widthTiles + 0.16f) * tilePx)
@@ -353,11 +362,13 @@ fun DrawScope.drawKingdomDirtRoads(
     for (faction in listOf(Faction.PLAYER, Faction.ENEMY)) {
         val tc = gameState.buildings.firstOrNull { it.faction == faction && it.type == BuildingType.TOWN_CENTER } ?: continue
         val kingdom = gameState.kingdom(faction)
-        gameState.resourceNodes
-            .filter { it.isFixedKingdomMine && kingdom.territory.contains(it.tileX + 0.5f, it.tileY + 0.5f) }
-            .forEach { mine ->
-                roadBetween(tc.centerX, tc.centerY, mine.tileX + 0.5f, mine.tileY + 0.5f, 0.34f)
-            }
+        gameState.resourceNodes.forEach { mine ->
+            if (!mine.isFixedKingdomMine) return@forEach
+            val mx = mine.tileX + 0.5f
+            val my = mine.tileY + 0.5f
+            if (!kingdom.territory.contains(mx, my)) return@forEach
+            roadBetween(tc.centerX, tc.centerY, mx, my, 0.34f)
+        }
         kingdom.settlements.forEach { s ->
             roadBetween(tc.centerX, tc.centerY, s.baseTerritory.centerX, s.baseTerritory.centerY, 0.38f)
         }
@@ -376,7 +387,8 @@ fun DrawScope.drawIsoTerritory(
     time: Float,
     isSettlement: Boolean = false,
     customColor: Color? = null,
-    customGlow: Color? = null
+    customGlow: Color? = null,
+    cachedDashEffect: PathEffect? = null
 ) {
     val baseColor = customGlow ?: if (faction == Faction.PLAYER) LapisGlow else CrimsonGlow
     val borderBase = customColor ?: if (faction == Faction.PLAYER) EmeraldPeace else baseColor
@@ -388,7 +400,7 @@ fun DrawScope.drawIsoTerritory(
     }
     val pulse = if (state == PeaceWarState.WAR) 0.70f + sin(time * 5f) * 0.22f else 0.86f
     val strokeWidth = if (isSettlement) 3.0f else 3.4f
-    val dash = if (isSettlement) floatArrayOf(12f, 7f) else floatArrayOf(18f, 10f)
+    val dashEffect = cachedDashEffect ?: PathEffect.dashPathEffect(if (isSettlement) floatArrayOf(12f, 7f) else floatArrayOf(18f, 10f))
     val z = 0.08f
 
     if (territory.isSquare) {
@@ -402,11 +414,12 @@ fun DrawScope.drawIsoTerritory(
         val w = iso.project(x0, y1, z)
         val diamond = Path().apply { moveTo(n.x, n.y); lineTo(e.x, e.y); lineTo(s.x, s.y); lineTo(w.x, w.y); close() }
         drawPath(diamond, color = baseColor.copy(alpha = if (isSettlement) 0.11f else 0.05f))
-        drawPath(diamond, color = ringColor.copy(alpha = pulse), style = Stroke(strokeWidth, pathEffect = PathEffect.dashPathEffect(dash)))
+        drawPath(diamond, color = ringColor.copy(alpha = pulse), style = Stroke(strokeWidth, pathEffect = dashEffect))
         // 3D corner stone border bollards
-        listOf(n, e, s, w).forEach { pt ->
-            drawCylinder3D(pt.x, pt.y + 2f, 5.2f, 4.0f, 12f, bodyColor = ringColor, capColor = BrightGold, drawShadow = true)
-        }
+        drawCylinder3D(n.x, n.y + 2f, 5.2f, 4.0f, 12f, bodyColor = ringColor, capColor = BrightGold, drawShadow = true)
+        drawCylinder3D(e.x, e.y + 2f, 5.2f, 4.0f, 12f, bodyColor = ringColor, capColor = BrightGold, drawShadow = true)
+        drawCylinder3D(s.x, s.y + 2f, 5.2f, 4.0f, 12f, bodyColor = ringColor, capColor = BrightGold, drawShadow = true)
+        drawCylinder3D(w.x, w.y + 2f, 5.2f, 4.0f, 12f, bodyColor = ringColor, capColor = BrightGold, drawShadow = true)
     } else {
         // Isometric ellipse ring approximated with 32 segments on the tilted diamond plane
         val path = Path()
@@ -418,7 +431,7 @@ fun DrawScope.drawIsoTerritory(
         }
         path.close()
         drawPath(path, color = baseColor.copy(alpha = 0.06f))
-        drawPath(path, color = ringColor.copy(alpha = pulse), style = Stroke(strokeWidth, pathEffect = PathEffect.dashPathEffect(dash)))
+        drawPath(path, color = ringColor.copy(alpha = pulse), style = Stroke(strokeWidth, pathEffect = dashEffect))
     }
 }
 
@@ -426,7 +439,9 @@ fun DrawScope.drawIsoExpansionZone(
     iso: IsoProjector,
     zone: ExpansionZone,
     highlightForSettlement: Boolean,
-    textMeasurer: TextMeasurer
+    textMeasurer: TextMeasurer,
+    cachedDashEffect: PathEffect? = null,
+    measureCached: ((String, TextStyle) -> TextLayoutResult)? = null
 ) {
     val zoneColor = when (zone.zoneType) {
         ResourceZoneType.GOLD_RICH -> BrightGold
@@ -444,15 +459,22 @@ fun DrawScope.drawIsoExpansionZone(
     val s = iso.project(x1, y1, 0.07f)
     val w = iso.project(x0, y1, 0.07f)
     val diamond = Path().apply { moveTo(n.x, n.y); lineTo(e.x, e.y); lineTo(s.x, s.y); lineTo(w.x, w.y); close() }
+    val dashEffect = cachedDashEffect ?: PathEffect.dashPathEffect(floatArrayOf(12f, 10f))
     drawPath(diamond, color = zoneColor.copy(alpha = if (highlightForSettlement) 0.14f else 0.03f))
-    drawPath(diamond, color = zoneColor.copy(alpha = if (highlightForSettlement) 0.85f else 0.30f), style = Stroke(if (highlightForSettlement) 2.8f else 1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))))
+    drawPath(diamond, color = zoneColor.copy(alpha = if (highlightForSettlement) 0.85f else 0.30f), style = Stroke(if (highlightForSettlement) 2.8f else 1.4f, pathEffect = dashEffect))
     if (highlightForSettlement || iso.tilePx >= 28f) {
         val c = iso.project(zone.centerX, zone.centerY, 0.07f)
         val bx = c.x - 52f
         val by = c.y - 12f
         drawRoundRect(Color(0xCC1E1A14), Offset(bx, by), Size(104f, 22f), CornerRadius(11f, 11f))
         drawRoundRect(zoneColor.copy(alpha = 0.7f), Offset(bx, by), Size(104f, 22f), CornerRadius(11f, 11f), style = Stroke(1.2f))
-        drawText(textMeasurer, zone.zoneType.labelAr, Offset(bx + 10f, by + 3f), style = TextStyle(color = zoneColor, fontSize = 10.sp, fontWeight = FontWeight.Bold))
+        val style = TextStyle(color = zoneColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        val layout = measureCached?.invoke(zone.zoneType.labelAr, style)
+        if (layout != null) {
+            drawText(layout, topLeft = Offset(bx + 10f, by + 3f))
+        } else {
+            drawText(textMeasurer, zone.zoneType.labelAr, Offset(bx + 10f, by + 3f), style = style)
+        }
     }
 }
 
@@ -466,7 +488,8 @@ fun DrawScope.drawClassicResourceNode(
     selected: Boolean,
     time: Float,
     textMeasurer: TextMeasurer,
-    iso: IsoProjector? = null
+    iso: IsoProjector? = null,
+    measureCached: ((String, TextStyle) -> TextLayoutResult)? = null
 ) {
     val hash = ((node.tileX * 374761393) xor (node.tileY * 668265263)) and 0xFF
     val sizeVar = 0.92f + (hash / 255f) * 0.24f
@@ -494,8 +517,8 @@ fun DrawScope.drawClassicResourceNode(
         ResourceType.COAL -> drawMineralMine3D(node, pos, rad, tilePx, Color(0xFF4F4A46), Color(0xFF211E1B), time)
         ResourceType.FOOD -> {
             drawCastShadowOval3D(pos.x, pos.y + 3f, rad * 0.9f, rad * 0.4f)
-            drawSphere3D(Offset(pos.x, pos.y - rad * 0.28f), radius = rad * 0.72f, color = Color(0xFF558B2F))
-            drawSphere3D(Offset(pos.x - rad * 0.26f, pos.y - rad * 0.48f), radius = rad * 0.22f, color = BrightGold)
+            drawSphereFast(Offset(pos.x, pos.y - rad * 0.28f), radius = rad * 0.72f, color = Color(0xFF558B2F))
+            drawSphereFast(Offset(pos.x - rad * 0.26f, pos.y - rad * 0.48f), radius = rad * 0.22f, color = BrightGold)
         }
     }
 
@@ -505,7 +528,13 @@ fun DrawScope.drawClassicResourceNode(
         val bx = pos.x - bw * 0.5f
         val by = pos.y + tilePx * 0.14f
         drawRoundRect(Color(0xE81C1812), Offset(bx, by), Size(bw, 14f), CornerRadius(4f, 4f))
-        drawText(textMeasurer, badge, Offset(bx + 4f, by + 1f), style = TextStyle(color = if (node.isFixedKingdomMine) BrightGold else Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold))
+        val style = TextStyle(color = if (node.isFixedKingdomMine) BrightGold else Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+        val layout = measureCached?.invoke(badge, style)
+        if (layout != null) {
+            drawText(layout, topLeft = Offset(bx + 4f, by + 1f))
+        } else {
+            drawText(textMeasurer, badge, Offset(bx + 4f, by + 1f), style = style)
+        }
     }
 }
 
@@ -525,7 +554,7 @@ private fun DrawScope.drawLayeredTree3D(
         drawCylinder3D(pos.x, pos.y + 4f, tilePx * 0.20f, tilePx * 0.15f, tilePx * 0.16f, bodyColor = Color(0xFF5D3C22), capColor = Color(0xFFD9B27D), drawShadow = true)
         if (node.regenerationTimerSec > 0f || node.isPlantedTree) {
             drawLine(Color(0xFF43A047), Offset(pos.x + 3f, pos.y - 2f), Offset(pos.x + 6f, pos.y - tilePx * 0.24f), strokeWidth = 2.2f)
-            drawSphere3D(Offset(pos.x + 7f, pos.y - tilePx * 0.26f), radius = tilePx * 0.09f, color = Color(0xFF66BB6A))
+            drawSphereFast(Offset(pos.x + 7f, pos.y - tilePx * 0.26f), radius = tilePx * 0.09f, color = Color(0xFF66BB6A))
         }
         return
     }
@@ -548,10 +577,10 @@ private fun DrawScope.drawLayeredTree3D(
         val deep = if (node.isPlantedTree) Color(0xFF1E632B) else Color(0xFF1B4B1F)
         val mid = if (node.isPlantedTree) Color(0xFF319A45) else Color(0xFF2C7630)
         val crown = if (node.isPlantedTree) Color(0xFF64D072) else Color(0xFF56AA4B)
-        drawSphere3D(Offset(pos.x + rad * 0.22f + sway * 0.4f, baseY - rad * 0.96f), radius = rad * 0.68f, color = deep, outlineColor = Color(0xFF123015), highlightAmount = 0.14f)
-        drawSphere3D(Offset(pos.x - rad * 0.32f + sway * 0.7f, baseY - rad * 1.10f), radius = rad * 0.58f, color = mid, outlineColor = Color(0xFF143517), highlightAmount = 0.30f)
-        drawSphere3D(Offset(pos.x + rad * 0.06f + sway * 0.8f, baseY - rad * 1.28f), radius = rad * 0.66f, color = mid, highlightAmount = 0.36f)
-        drawSphere3D(Offset(pos.x - rad * 0.18f + sway, baseY - rad * 1.54f), radius = rad * 0.46f, color = crown, highlightAmount = 0.48f)
+        drawSphereFast(Offset(pos.x + rad * 0.22f + sway * 0.4f, baseY - rad * 0.96f), radius = rad * 0.68f, color = deep, outlineColor = Color(0xFF123015), highlightAmount = 0.14f)
+        drawSphereFast(Offset(pos.x - rad * 0.32f + sway * 0.7f, baseY - rad * 1.10f), radius = rad * 0.58f, color = mid, outlineColor = Color(0xFF143517), highlightAmount = 0.30f)
+        drawSphereFast(Offset(pos.x + rad * 0.06f + sway * 0.8f, baseY - rad * 1.28f), radius = rad * 0.66f, color = mid, highlightAmount = 0.36f)
+        drawSphereFast(Offset(pos.x - rad * 0.18f + sway, baseY - rad * 1.54f), radius = rad * 0.46f, color = crown, highlightAmount = 0.48f)
     }
 }
 
@@ -597,9 +626,9 @@ private fun DrawScope.drawMineralMine3D(
     }
 
     val glint = 0.72f + sin(time * 2.8f + pos.x * 0.05f) * 0.25f
-    drawSphere3D(Offset(pos.x - rad * 0.38f, baseY - rad * 0.66f), radius = rad * 0.22f, color = veinColor, alpha = alpha * glint, highlightAmount = 0.68f)
-    drawSphere3D(Offset(pos.x + rad * 0.36f, baseY - rad * 0.52f), radius = rad * 0.18f, color = veinColor, alpha = alpha, highlightAmount = 0.56f)
-    drawSphere3D(Offset(pos.x - rad * 0.06f, baseY - rad * 1.08f), radius = rad * 0.15f, color = veinColor, alpha = alpha * glint, highlightAmount = 0.70f)
+    drawSphereFast(Offset(pos.x - rad * 0.38f, baseY - rad * 0.66f), radius = rad * 0.22f, color = veinColor, alpha = alpha * glint, highlightAmount = 0.68f)
+    drawSphereFast(Offset(pos.x + rad * 0.36f, baseY - rad * 0.52f), radius = rad * 0.18f, color = veinColor, alpha = alpha, highlightAmount = 0.56f)
+    drawSphereFast(Offset(pos.x - rad * 0.06f, baseY - rad * 1.08f), radius = rad * 0.15f, color = veinColor, alpha = alpha * glint, highlightAmount = 0.70f)
 }
 
 private fun DrawScope.drawMineTimberFrame3D(cx: Float, baseY: Float, tilePx: Float, showLantern: Boolean) {
@@ -610,7 +639,8 @@ private fun DrawScope.drawMineTimberFrame3D(cx: Float, baseY: Float, tilePx: Flo
     drawExtrudedBox3D(cx - tilePx * 0.34f, baseY - postH, tilePx * 0.68f, postW * 0.5f, postW * 0.9f, Color(0xFF8C6239), sideDepth = 3.0f)
     if (showLantern) {
         val ly = baseY - postH * 0.72f
-        drawCircle(Brush.radialGradient(listOf(Color(0xBBFFD54F), Color.Transparent), Offset(cx, ly), tilePx * 0.32f), radius = tilePx * 0.32f, center = Offset(cx, ly))
-        drawSphere3D(Offset(cx, ly), radius = tilePx * 0.075f, color = BrightGold, highlightAmount = 0.8f)
+        drawCircle(Color(0x38FFD54F), radius = tilePx * 0.32f, center = Offset(cx, ly))
+        drawCircle(Color(0x55FFD54F), radius = tilePx * 0.18f, center = Offset(cx, ly))
+        drawSphereFast(Offset(cx, ly), radius = tilePx * 0.075f, color = BrightGold, highlightAmount = 0.8f)
     }
 }

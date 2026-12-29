@@ -429,14 +429,17 @@ fun DrawScope.drawCastShadowOval3D(
     offsetY: Float = ry * 0.12f,
     alpha: Float = 0.36f
 ) {
+    // Soft two-step oval shadow avoids per-frame RadialGradient shader allocations
+    val shadowCol = Color(0xFF0A0D18)
     drawOval(
-        brush = Brush.radialGradient(
-            colors = listOf(Color(0xFF0A0D18).copy(alpha = alpha), Color(0xFF0A0D18).copy(alpha = 0f)),
-            center = Offset(cx + offsetX, baseY + offsetY),
-            radius = maxOf(rx, ry) * 1.15f
-        ),
+        color = shadowCol.copy(alpha = alpha * 0.42f),
         topLeft = Offset(cx + offsetX - rx, baseY + offsetY - ry),
         size = androidx.compose.ui.geometry.Size(rx * 2f, ry * 2f)
+    )
+    drawOval(
+        color = shadowCol.copy(alpha = alpha * 0.56f),
+        topLeft = Offset(cx + offsetX - rx * 0.68f, baseY + offsetY - ry * 0.68f),
+        size = androidx.compose.ui.geometry.Size(rx * 1.36f, ry * 1.36f)
     )
 }
 
@@ -552,6 +555,34 @@ fun DrawScope.drawSphere3D(
         ),
         radius = radius,
         center = center
+    )
+    if (outlineColor != null) {
+        drawCircle(color = outlineColor.copy(alpha = 0.55f * alpha), radius = radius, center = center, style = Stroke(0.95f))
+    }
+}
+
+/**
+ * Zero-allocation fast 3D-shaded sphere using offset sunlit & specular circles
+ * (keeps volumetric NW lighting while eliminating per-frame RadialGradient shader churn).
+ */
+fun DrawScope.drawSphereFast(
+    center: Offset,
+    radius: Float,
+    color: Color,
+    alpha: Float = 1f,
+    outlineColor: Color? = null,
+    highlightAmount: Float = 0.42f
+) {
+    drawCircle(color = Light3D.shaded(color, 0.34f).copy(alpha = alpha), radius = radius, center = center)
+    drawCircle(
+        color = color.copy(alpha = alpha),
+        radius = radius * 0.84f,
+        center = Offset(center.x - radius * 0.11f, center.y - radius * 0.12f)
+    )
+    drawCircle(
+        color = Light3D.sunlit(color, highlightAmount).copy(alpha = alpha * 0.85f),
+        radius = radius * 0.42f,
+        center = Offset(center.x - radius * 0.28f, center.y - radius * 0.30f)
     )
     if (outlineColor != null) {
         drawCircle(color = outlineColor.copy(alpha = 0.55f * alpha), radius = radius, center = center, style = Stroke(0.95f))

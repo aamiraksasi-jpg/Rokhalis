@@ -885,6 +885,33 @@ class UnitManager(
         } else moved
     }
 
+    fun issueBuildOrder(state: GameState, workerIds: Set<String>, buildingId: String): GameState {
+        val b = state.buildings.find { it.id == buildingId && !it.isComplete } ?: return state
+        var dispatched = 0
+        val updated = state.units.map { u ->
+            if (u.id in workerIds && u.type == UnitType.WORKER && u.activity != UnitActivity.LOADED_IN_ROC) {
+                dispatched++
+                u.copy(
+                    activity = UnitActivity.BUILDING,
+                    stance = UnitStance.NORMAL,
+                    guardX = null,
+                    guardY = null,
+                    isAttackMoving = false,
+                    attackMoveX = null,
+                    attackMoveY = null,
+                    targetEntityId = buildingId,
+                    targetX = b.centerX,
+                    targetY = b.centerY,
+                    path = emptyList(),
+                    manuallyStopped = false
+                )
+            } else u
+        }
+        return if (dispatched > 0) {
+            state.copy(units = updated, statusMessageAr = "تم إرسال العمال لإكمال ${b.type.labelAr}")
+        } else state
+    }
+
     fun issueRepairOrder(state: GameState, workerIds: Set<String>, buildingId: String): GameState {
         val b = state.buildings.find { it.id == buildingId && it.isComplete && it.hp < it.maxHp } ?: return state
         val updated = state.units.map { u ->

@@ -96,22 +96,22 @@ fun RocCommandPanel(
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.2.dp, BronzeEdge.copy(alpha = 0.7f)),
         modifier = Modifier
-            .widthIn(max = 290.dp)
-            .padding(6.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp)
             .testTag("roc_command_panel")
     ) {
         Column(
             modifier = Modifier
-                .padding(14.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Illustrated Roc Hero Card Header
             val previewRoc = if (LocalInspectionMode.current) painterResource(R.drawable.mythical_roc_unit_1798409352214) else null
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(108.dp)
+                    .height(62.dp)
                     .clip(RoundedCornerShape(10.dp))
             ) {
                 AsyncImage(

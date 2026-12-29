@@ -104,14 +104,39 @@ fun GameScreen(
     viewModel: GameViewModel
 ) {
     val gameState = uiState.gameState ?: return
-    val popUsed = worldManager.buildingManager.populationUsed(gameState, Faction.PLAYER)
-    val storageCap = worldManager.resourceManager.storageCapacityPerResource(gameState, Faction.PLAYER)
-    val idleWorkersCount = worldManager.unitManager.getIdleWorkers(gameState, Faction.PLAYER).size
-    val outsideCount = worldManager.peaceWarManager.countDeployedUnitsOutside(gameState, Faction.PLAYER)
-    val peaceCooldownSec = worldManager.peaceWarManager.remainingPeaceCooldownSec(gameState, Faction.PLAYER).toInt()
-    val selectedBuilding = gameState.buildings.find { it.id == uiState.selectedBuildingId }
-    val selectedResourceNode = uiState.selectedResourceNodeId?.let { id ->
-        gameState.resourceNodes.find { it.id == id }
+    val popUsed = remember(gameState.units, gameState.buildings) {
+        worldManager.buildingManager.populationUsed(gameState, Faction.PLAYER)
+    }
+    val storageCap = remember(gameState.buildings, gameState.playerKingdom.researchLevels) {
+        worldManager.resourceManager.storageCapacityPerResource(gameState, Faction.PLAYER)
+    }
+    val idleWorkersCount = remember(gameState.units, gameState.buildings) {
+        worldManager.unitManager.getIdleWorkers(gameState, Faction.PLAYER).size
+    }
+    val outsideCount = remember(gameState.units, gameState.playerKingdom.territory, gameState.playerKingdom.settlements) {
+        worldManager.peaceWarManager.countDeployedUnitsOutside(gameState, Faction.PLAYER)
+    }
+    val peaceCooldownSec = remember(
+        gameState.elapsedTime.toInt(),
+        gameState.playerKingdom.peaceWarState,
+        gameState.playerKingdom.lastCombatTime,
+        gameState.playerKingdom.warStartedAt
+    ) {
+        worldManager.peaceWarManager.remainingPeaceCooldownSec(gameState, Faction.PLAYER).toInt()
+    }
+    val selectedBuilding = remember(uiState.selectedBuildingId, gameState.buildings) {
+        gameState.buildings.find { it.id == uiState.selectedBuildingId }
+    }
+    val selectedResourceNode = remember(uiState.selectedResourceNodeId, gameState.resourceNodes) {
+        uiState.selectedResourceNodeId?.let { id ->
+            gameState.resourceNodes.find { it.id == id }
+        }
+    }
+    val activeAlertsCount = remember(gameState.warAlerts) {
+        gameState.warAlerts.count { it.isActive }
+    }
+    val activeAttackCount = remember(gameState.warAlerts) {
+        gameState.warAlerts.count { it.isActive && it.type.severity >= 3 }
     }
 
     // Bottom command bar: hidden by default, auto-hides 6s after opening or last interaction
@@ -155,7 +180,7 @@ fun GameScreen(
             pendingBuildingType = uiState.pendingBuildingType,
             onPan = { dx, dy -> viewModel.panCamera(dx, dy) },
             onZoom = { scale -> viewModel.zoomCamera(scale) },
-            onTapWorld = { wx, wy -> viewModel.handleWorldTap(wx, wy) },
+            onTapWorld = { wx, wy, unitHitRadius -> viewModel.handleWorldTap(wx, wy, unitHitRadius) },
             onLongPressWorld = { wx, wy -> viewModel.handleWorldLongPress(wx, wy) }
         )
 
@@ -167,15 +192,9 @@ fun GameScreen(
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
-            val isPortrait = maxHeight >= maxWidth
-            val sidePanelMaxWidth = if (isPortrait) {
-                (maxWidth * 0.65f).coerceAtMost(280.dp)
-            } else {
-                (maxWidth * 0.33f).coerceIn(220.dp, 290.dp)
-            }
-            val modalMaxHeight = (maxHeight - 56.dp).coerceAtLeast(180.dp)
-            val cardBottomPadding = if (isBottomBarOpen) 60.dp else 56.dp
-            val cardMaxHeight = (maxHeight - 116.dp).coerceAtLeast(130.dp)
+            val sheetMaxHeight = (maxHeight * 0.33f).coerceAtLeast(136.dp)
+            val cardBottomPadding = if (isBottomBarOpen) 56.dp else 4.dp
+            val cardMaxHeight = (maxHeight * 0.32f).coerceAtLeast(124.dp)
 
             // TOP: Translucent icon+number pills ONLY (resources, pop, idle workers, status icon, speed, sound, pause)
             Column(
@@ -236,7 +255,6 @@ fun GameScreen(
             }
 
             // TOP-START: Floating attack alert icon jumping directly to active attack location
-            val activeAttackCount = gameState.warAlerts.count { it.isActive && it.type.severity >= 3 }
             val hasBattleTarget = activeAttackCount > 0 || gameState.activeBattlePoints.isNotEmpty()
             AnimatedVisibility(
                 visible = hasBattleTarget && uiState.activePanel == ActivePanel.NONE,
@@ -289,8 +307,8 @@ fun GameScreen(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(bottom = 56.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(bottom = 50.dp),
+                    verticalArrangement = Arrangement.spacedBy((-8).dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     listOf(1, 2, 3).forEach { slot ->
@@ -301,34 +319,47 @@ fun GameScreen(
                             .orEmpty()
                         val populated = groupIds.isNotEmpty()
                         val isGroupSelected = populated && uiState.selectedUnitIds == groupIds.toSet()
-                        Surface(
-                            color = when {
-                                isGroupSelected -> RoyalGold.copy(alpha = 0.85f)
-                                populated -> Color(0xAA101412)
-                                else -> Color(0x66101412)
-                            },
-                            shape = CircleShape,
-                            border = BorderStroke(
-                                width = if (isGroupSelected) 1.6.dp else 1.dp,
-                                color = if (populated) BrightGold else Color(0x55D9C6A0)
-                            ),
+                        Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(38.dp)
                                 .clip(CircleShape)
                                 .combinedClickable(
                                     onClick = { viewModel.handleArmyGroupTap(slot) },
                                     onLongClick = { viewModel.saveArmyGroup(slot) }
                                 )
-                                .testTag("army_group_btn_$slot")
+                                .testTag("army_group_btn_$slot"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = if (populated) "$slot•${groupIds.size}" else "$slot",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isGroupSelected) ObsidianSolid else if (populated) BrightGold else ParchmentText.copy(alpha = 0.7f),
-                                    fontWeight = FontWeight.Bold
-                                )
+                            Surface(
+                                color = when {
+                                    isGroupSelected -> RoyalGold.copy(alpha = 0.52f)
+                                    populated -> Color(0x4A101412)
+                                    else -> Color(0x28101412)
+                                },
+                                shape = CircleShape,
+                                border = BorderStroke(
+                                    width = if (isGroupSelected) 1.0.dp else 0.75.dp,
+                                    color = when {
+                                        isGroupSelected -> BrightGold.copy(alpha = 0.85f)
+                                        populated -> BrightGold.copy(alpha = 0.52f)
+                                        else -> Color(0x38D9C6A0)
+                                    }
+                                ),
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = if (populated) "$slot·${groupIds.size}" else "$slot",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when {
+                                            isGroupSelected -> ObsidianSolid
+                                            populated -> BrightGold.copy(alpha = 0.82f)
+                                            else -> ParchmentText.copy(alpha = 0.52f)
+                                        },
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -375,7 +406,7 @@ fun GameScreen(
                         onOpenSettlements = { viewModel.setPanel(ActivePanel.SETTLEMENTS) },
                         onToggleMinimap = { showMinimap = !showMinimap },
                         onOpenWarOverview = { viewModel.setPanel(ActivePanel.WAR_OVERVIEW) },
-                        activeAlertsCount = gameState.warAlerts.count { it.isActive },
+                        activeAlertsCount = activeAlertsCount,
                         onOpenResearch = { viewModel.setPanel(ActivePanel.RESEARCH) },
                         onOpenRoc = { viewModel.setPanel(ActivePanel.ROC) },
                         onSelectAllMilitary = { viewModel.selectAllMilitary() },
@@ -405,13 +436,14 @@ fun GameScreen(
                 )
             }
 
-            // Contextual Selection Card (small side-anchored card, translucent, with close button)
+            // Contextual Selection Card (compact bottom-anchored sheet <= 1/3 screen height)
             if (uiState.activePanel == ActivePanel.NONE && !showMinimap) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(bottom = cardBottomPadding)
-                        .widthIn(max = sidePanelMaxWidth)
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = cardBottomPadding, start = 48.dp, end = 4.dp)
+                        .fillMaxWidth()
+                        .widthIn(max = 600.dp)
                         .heightIn(max = cardMaxHeight)
                 ) {
                     when {
@@ -450,8 +482,8 @@ fun GameScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.8f)),
                                 modifier = Modifier
-                                    .widthIn(max = sidePanelMaxWidth)
-                                    .padding(4.dp)
+                                    .fillMaxWidth()
+                                    .padding(2.dp)
                                     .testTag("roc_quick_card")
                             ) {
                                 Column(
@@ -520,16 +552,18 @@ fun GameScreen(
                             }
                         }
                         uiState.selectedUnitIds.isNotEmpty() -> {
-                            val selectedUnits = gameState.units.filter { it.id in uiState.selectedUnitIds }
-                            val hasMilitary = selectedUnits.any { it.type.isMilitary }
+                            val selectedUnits = remember(uiState.selectedUnitIds, gameState.units) {
+                                gameState.units.filter { it.id in uiState.selectedUnitIds }
+                            }
+                            val hasMilitary = remember(selectedUnits) { selectedUnits.any { it.type.isMilitary } }
                             val leadUnit = selectedUnits.firstOrNull()
                             Surface(
                                 color = Color(0xC6101412),
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.2.dp, BronzeBevel.copy(alpha = 0.78f)),
                                 modifier = Modifier
-                                    .widthIn(max = sidePanelMaxWidth)
-                                    .padding(4.dp)
+                                    .fillMaxWidth()
+                                    .padding(2.dp)
                                     .testTag("unit_selection_card")
                             ) {
                                 Column(
@@ -642,14 +676,15 @@ fun GameScreen(
                 }
             }
 
-            // SIDE-ANCHORED TRANSLUCENT PANELS (never > 1/3 screen width in landscape, compact & closable)
+            // BOTTOM-ANCHORED COMPACT PANELS (never > 1/3 screen height, dismissed by tapping the map)
             if (uiState.activePanel != ActivePanel.NONE) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(top = 44.dp, bottom = 8.dp)
-                        .widthIn(max = sidePanelMaxWidth)
-                        .heightIn(max = modalMaxHeight)
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 2.dp)
+                        .fillMaxWidth()
+                        .widthIn(max = 720.dp)
+                        .heightIn(max = sheetMaxHeight)
                 ) {
                     when (uiState.activePanel) {
                         ActivePanel.BUILD -> BuildMenuPanel(

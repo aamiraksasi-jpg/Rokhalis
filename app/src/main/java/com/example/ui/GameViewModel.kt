@@ -56,7 +56,7 @@ enum class ActivePanel {
 data class CameraState(
     val centerX: Float = GameConfig.WORLD_WIDTH * 0.125f,
     val centerY: Float = GameConfig.WORLD_HEIGHT * 0.5f,
-    val zoom: Float = 1.0f
+    val zoom: Float = 1.45f
 )
 
 sealed class PendingDeploymentAction {
@@ -119,7 +119,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 isPaused = false,
                 selectedDifficulty = difficulty,
                 gameState = state,
-                camera = CameraState(centerX = home.centerX, centerY = home.centerY, zoom = 1.05f)
+                camera = CameraState(centerX = home.centerX, centerY = home.centerY, zoom = 1.45f)
             )
         }
         startSimulationLoop()
@@ -148,7 +148,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         isPaused = false,
                         selectedDifficulty = loaded.difficulty,
                         gameState = loaded,
-                        camera = CameraState(centerX = home.centerX, centerY = home.centerY, zoom = 1.05f),
+                        camera = CameraState(centerX = home.centerX, centerY = home.centerY, zoom = 1.45f),
                         toastAr = "تم تحميل اللعبة المحفوظة بنجاح"
                     )
                 }
@@ -281,7 +281,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { st ->
             st.copy(
                 camera = st.camera.copy(
-                    zoom = (st.camera.zoom * scaleFactor).coerceIn(0.55f, 2.2f)
+                    zoom = (st.camera.zoom * scaleFactor).coerceIn(0.55f, 2.5f)
                 )
             )
         }
@@ -380,9 +380,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(commandMode = CommandMode.NORMAL, pendingBuildingType = null) }
     }
 
-    fun handleWorldTap(worldX: Float, worldY: Float) {
+    fun handleWorldTap(worldX: Float, worldY: Float, unitHitRadius: Float = 1.15f) {
         val st = _uiState.value
         val gs = st.gameState ?: return
+
+        // Close any open bottom sheet/popup when tapping directly on the map
+        if (st.commandMode == CommandMode.NORMAL && st.activePanel != ActivePanel.NONE) {
+            _uiState.update { it.copy(activePanel = ActivePanel.NONE, isPaused = false) }
+            return
+        }
 
         when (st.commandMode) {
             CommandMode.PLACE_BUILDING -> {
@@ -581,7 +587,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
             val enemyUnit = gs.units.find {
                 it.faction == Faction.ENEMY && it.activity != UnitActivity.LOADED_IN_ROC &&
-                    hypot(it.x - worldX, it.y - worldY) < 1.15f
+                    hypot(it.x - worldX, it.y - worldY) < unitHitRadius
             }
             if (enemyUnit != null) {
                 val protected = worldManager.peaceWarManager.isUnitProtected(gs, enemyUnit)
@@ -593,6 +599,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val next = worldManager.unitManager.issueAttackOrder(gs, st.selectedUnitIds, enemyUnit.id, enemyUnit.x, enemyUnit.y)
                 soundManager.play(RtsSound.ORDER_ATTACK)
+                _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
+                return
+            }
+
+            val incompleteFriendly = gs.buildings.find {
+                it.faction == Faction.PLAYER && !it.isComplete &&
+                    worldX in (it.tileX.toFloat())..(it.tileX + it.sizeTiles.toFloat()) &&
+                    worldY in (it.tileY.toFloat())..(it.tileY + it.sizeTiles.toFloat())
+            }
+            if (incompleteFriendly != null && hasWorkers) {
+                val next = worldManager.unitManager.issueBuildOrder(gs, st.selectedUnitIds, incompleteFriendly.id)
+                soundManager.play(RtsSound.BUILD_START)
                 _uiState.update { it.copy(gameState = next, toastAr = next.statusMessageAr) }
                 return
             }
@@ -650,10 +668,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // 3. Select player unit if tapped directly
+        // 3. Select player unit if tapped directly (minimum 48dp touch hitbox via unitHitRadius)
         val clickedUnit = gs.units.find {
             it.faction == Faction.PLAYER && it.activity != UnitActivity.LOADED_IN_ROC &&
-                hypot(it.x - worldX, it.y - worldY) < 1.0f
+                hypot(it.x - worldX, it.y - worldY) < unitHitRadius
         }
         if (clickedUnit != null) {
             _uiState.update {

@@ -2144,5 +2144,83 @@ class RocKingdomsEngineTest {
         assertEquals(com.example.game.model.EnemyPersonality.MERCHANT, restored.enemyProfile("kingdom_amber")!!.personality)
         assertEquals(com.example.game.model.EnemyPersonality.AGGRESSIVE, restored.enemyProfile(com.example.game.model.MAIN_ENEMY_KINGDOM_ID)!!.personality)
     }
+
+    @Test
+    fun stalledConstructionAutoAssignsNearestIdleWorkerAndRespectsOverrides() {
+        val wm = WorldManager()
+        val base = wm.createNewGame(seed = 6060L)
+        val home = base.playerKingdom.territory
+        val stalled = com.example.game.model.Building(
+            id = "bld_stalled_test",
+            faction = Faction.PLAYER,
+            ownerKingdomId = com.example.game.model.PLAYER_KINGDOM_ID,
+            type = BuildingType.HOUSE,
+            tileX = home.centerX.toInt() + 2,
+            tileY = home.centerY.toInt(),
+            sizeTiles = 2,
+            hp = 40f,
+            maxHp = 200f,
+            buildProgress = 0.25f,
+            isComplete = false
+        )
+        val nearStopped = UnitEntity(
+            id = "w_stopped",
+            faction = Faction.PLAYER,
+            type = UnitType.WORKER,
+            x = stalled.centerX + 0.5f,
+            y = stalled.centerY,
+            hp = 60f,
+            maxHp = 60f,
+            activity = UnitActivity.IDLE,
+            manuallyStopped = true
+        )
+        val nearIdle = UnitEntity(
+            id = "w_near_idle",
+            faction = Faction.PLAYER,
+            type = UnitType.WORKER,
+            x = stalled.centerX + 2.0f,
+            y = stalled.centerY,
+            hp = 60f,
+            maxHp = 60f,
+            activity = UnitActivity.IDLE
+        )
+        val farIdle = UnitEntity(
+            id = "w_far_idle",
+            faction = Faction.PLAYER,
+            type = UnitType.WORKER,
+            x = stalled.centerX + 9.0f,
+            y = stalled.centerY,
+            hp = 60f,
+            maxHp = 60f,
+            activity = UnitActivity.IDLE
+        )
+
+        val tc = base.buildings.first { it.faction == Faction.PLAYER && it.type == BuildingType.TOWN_CENTER }
+        var state = base.copy(
+            buildings = listOf(tc, stalled),
+            units = listOf(nearStopped, nearIdle, farIdle),
+            autoWorkEnabled = false
+        )
+
+        // 1. Respects autoWorkEnabled = false
+        val disabledRun = wm.workerAutomationManager.assignIdleWorkersByLowestResource(state, wm.chunkManager)
+        assertTrue(disabledRun.units.all { it.activity == UnitActivity.IDLE })
+
+        // 2. When autoWorkEnabled = true, skips manuallyStopped worker and picks nearest idle worker
+        state = state.copy(autoWorkEnabled = true)
+        val autoRun = wm.workerAutomationManager.assignIdleWorkersByLowestResource(state, wm.chunkManager)
+        assertEquals(UnitActivity.IDLE, autoRun.units.first { it.id == "w_stopped" }.activity)
+        val assignedNear = autoRun.units.first { it.id == "w_near_idle" }
+        assertEquals(UnitActivity.BUILDING, assignedNear.activity)
+        assertEquals(stalled.id, assignedNear.targetEntityId)
+        assertTrue(autoRun.units.first { it.id == "w_far_idle" }.activity != UnitActivity.BUILDING)
+
+        // 3. Explicit player build order overrides manuallyStopped and clears the flag
+        val explicitRun = wm.unitManager.issueBuildOrder(state, setOf("w_stopped"), stalled.id)
+        val orderedWorker = explicitRun.units.first { it.id == "w_stopped" }
+        assertEquals(UnitActivity.BUILDING, orderedWorker.activity)
+        assertEquals(stalled.id, orderedWorker.targetEntityId)
+        assertFalse(orderedWorker.manuallyStopped)
+    }
 }
 

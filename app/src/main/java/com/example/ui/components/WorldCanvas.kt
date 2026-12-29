@@ -22,11 +22,14 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.game.config.GameConfig
 import com.example.game.engine.ChunkManager
@@ -86,17 +89,85 @@ fun WorldCanvas(
     pendingBuildingType: BuildingType?,
     onPan: (Float, Float) -> Unit,
     onZoom: (Float) -> Unit,
-    onTapWorld: (Float, Float) -> Unit,
+    onTapWorld: (Float, Float, Float) -> Unit,
     onLongPressWorld: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val textMeasurer = rememberTextMeasurer()
-    var canvasSize by remember { mutableStateOf(Size.Zero) }
+    val minUnitTapHalfPx = with(LocalDensity.current) { 24.dp.toPx() }
+    val sizeHolder = remember { CanvasSizeHolder() }
+    val brushCache = remember { ScreenBrushCache() }
+    val textLayoutCache = remember { HashMap<String, TextLayoutResult>(64) }
+    val measureCached: (String, TextStyle) -> TextLayoutResult = remember(textMeasurer) {
+        { text, style ->
+            val key = "${text}|${style.color.value}|${style.fontSize.value}"
+            textLayoutCache.getOrPut(key) {
+                if (textLayoutCache.size > 160) textLayoutCache.clear()
+                textMeasurer.measure(text, style)
+            }
+        }
+    }
+
+    // Zero-allocation unit-radius fog & dash caches reused across every frame
+    val fogBaseColor = remember { Color(0xFF0A0E18) }
+    val fogExploredBorderBrush = remember {
+        Brush.radialGradient(
+            colors = listOf(FogExploredOverlay.copy(alpha = 0.52f), Color.Transparent),
+            center = Offset.Zero,
+            radius = 1f
+        )
+    }
+    val fogExploredOuterBrush = remember {
+        Brush.radialGradient(
+            colors = listOf(Color.Transparent, fogBaseColor.copy(alpha = 0.55f)),
+            center = Offset.Zero,
+            radius = 1f
+        )
+    }
+    val fogUnexploredPuffBrush = remember {
+        Brush.radialGradient(
+            colors = listOf(
+                fogBaseColor.copy(alpha = 0.92f),
+                fogBaseColor.copy(alpha = 0.56f),
+                Color.Transparent
+            ),
+            center = Offset.Zero,
+            radius = 1f
+        )
+    }
+    val fogVisibleEdgeBrush = remember {
+        Brush.radialGradient(
+            colors = listOf(Color.Transparent, fogBaseColor.copy(alpha = 0.42f)),
+            center = Offset.Zero,
+            radius = 1f
+        )
+    }
+    val dashMain = remember { PathEffect.dashPathEffect(floatArrayOf(18f, 10f)) }
+    val dashSettle = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 7f)) }
+    val dashZone = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 10f)) }
+    val dashPlant = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 6f)) }
+    val dashRoc = remember { PathEffect.dashPathEffect(floatArrayOf(14f, 10f)) }
+
+    // Scratch lists reused across frames to eliminate GC churn at 20Hz
+    val visibleMountains = remember { ArrayList<Pair<Int, Int>>(64) }
+    val depthItems = remember { ArrayList<DepthDrawable>(256) }
+    val badgeBuildings = remember { ArrayList<Building>(16) }
+    val buildingTopScreenBounds = remember { ArrayList<Triple<Float, Float, Float>>(48) }
+    val placedPopBoxes = remember { ArrayList<Pair<Offset, Size>>(32) }
+    val popShadow = remember {
+        androidx.compose.ui.graphics.Shadow(
+            color = Color(0xE0000000),
+            offset = Offset(1f, 1.5f),
+            blurRadius = 3f
+        )
+    }
+
     val currentCamera by rememberUpdatedState(camera)
     val currentOnPan by rememberUpdatedState(onPan)
     val currentOnZoom by rememberUpdatedState(onZoom)
     val currentOnTap by rememberUpdatedState(onTapWorld)
     val currentOnLongPress by rememberUpdatedState(onLongPressWorld)
+    val currentMinTapHalfPx by rememberUpdatedState(minUnitTapHalfPx)
 
     fun makeProjector(size: Size, cam: CameraState): IsoProjector {
         val tilePx = GameConfig.TILE_PIXEL_SIZE * cam.zoom
@@ -115,7 +186,7 @@ fun WorldCanvas(
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     if (zoom != 1f) currentOnZoom(zoom)
-                    val iso = makeProjector(canvasSize, currentCamera)
+                    val iso = makeProjector(sizeHolder.value, currentCamera)
                     val (dx, dy) = iso.screenPanToWorldDelta(pan.x, pan.y)
                     currentOnPan(dx, dy)
                 }
@@ -123,19 +194,21 @@ fun WorldCanvas(
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { pos ->
-                        val iso = makeProjector(canvasSize, currentCamera)
+                        val iso = makeProjector(sizeHolder.value, currentCamera)
                         val (wx, wy) = iso.unproject(pos.x, pos.y)
-                        currentOnTap(wx, wy)
+                        val hitRadius = maxOf(1.30f, currentMinTapHalfPx / (iso.tilePx * 0.65f).coerceAtLeast(1f)).coerceAtMost(2.8f)
+                        currentOnTap(wx, wy, hitRadius)
                     },
                     onLongPress = { pos ->
-                        val iso = makeProjector(canvasSize, currentCamera)
+                        val iso = makeProjector(sizeHolder.value, currentCamera)
                         val (wx, wy) = iso.unproject(pos.x, pos.y)
                         currentOnLongPress(wx, wy)
                     }
                 )
             }
     ) {
-        canvasSize = size
+        sizeHolder.value = size
+        brushCache.ensure(size)
         val iso = makeProjector(size, camera)
         val tilePx = iso.tilePx
         val time = gameState.elapsedTime
@@ -156,29 +229,25 @@ fun WorldCanvas(
 
         fun toScreen(wx: Float, wy: Float): Offset = iso.project(wx, wy, groundZ(wx, wy))
 
-        // Atmospheric twilight-blue fog background behind the 3D floating world slab
-        drawRect(
-            brush = Brush.verticalGradient(
-                listOf(Color(0xFF141D2E), Color(0xFF0E1420), Color(0xFF0A0D16))
-            )
-        )
+        // Atmospheric twilight-blue fog background behind the 3D floating world slab (cached)
+        drawRect(brush = brushCache.backgroundBrush)
 
-        // Exact viewport corner culling for the rotated 2:1 isometric diamond grid
-        val corners = listOf(
-            iso.unproject(0f, 0f),
-            iso.unproject(size.width, 0f),
-            iso.unproject(0f, size.height),
-            iso.unproject(size.width, size.height)
-        )
-        val minTx = (floor(corners.minOf { it.first }).toInt() - 4).coerceAtLeast(0)
-        val maxTx = (ceil(corners.maxOf { it.first }).toInt() + 4).coerceAtMost(gameState.worldWidth - 1)
-        val minTy = (floor(corners.minOf { it.second }).toInt() - 4).coerceAtLeast(0)
-        val maxTy = (ceil(corners.maxOf { it.second }).toInt() + 6).coerceAtMost(gameState.worldHeight - 1)
+        // Exact viewport corner culling for the rotated 2:1 isometric diamond grid (zero list alloc)
+        val c0 = iso.unproject(0f, 0f)
+        val c1 = iso.unproject(size.width, 0f)
+        val c2 = iso.unproject(0f, size.height)
+        val c3 = iso.unproject(size.width, size.height)
+        val minTx = (floor(minOf(c0.first, c1.first, c2.first, c3.first)).toInt() - 4).coerceAtLeast(0)
+        val maxTx = (ceil(maxOf(c0.first, c1.first, c2.first, c3.first)).toInt() + 4).coerceAtMost(gameState.worldWidth - 1)
+        val minTy = (floor(minOf(c0.second, c1.second, c2.second, c3.second)).toInt() - 4).coerceAtLeast(0)
+        val maxTy = (ceil(maxOf(c0.second, c1.second, c2.second, c3.second)).toInt() + 6).coerceAtMost(gameState.worldHeight - 1)
 
         // 1. Back-to-front (tx + ty) 3D extruded isometric terrain diamonds
-        val visibleMountains = ArrayList<Pair<Int, Int>>()
+        visibleMountains.clear()
         val minSum = minTx + minTy
         val maxSum = maxTx + maxTy
+        val isPlacingBuilding = commandMode == CommandMode.PLACE_BUILDING && pendingBuildingType != null
+        val placeGridHalf = (GameConfig.BUILDING_DEFS[pendingBuildingType]?.sizeTiles ?: 2) * 0.5f + 6f
         for (sum in minSum..maxSum) {
             val txStart = (sum - maxTy).coerceAtLeast(minTx)
             val txEnd = (sum - minTy).coerceAtMost(maxTx)
@@ -186,6 +255,9 @@ fun WorldCanvas(
                 val ty = sum - tx
                 if (chunkManager.getFog(tx, ty) == FogState.UNEXPLORED) continue
                 val t = chunkManager.getTerrain(tx, ty)
+                val showPlacementTile = isPlacingBuilding &&
+                    abs(tx + 0.5f - camera.centerX) <= placeGridHalf &&
+                    abs(ty + 0.5f - camera.centerY) <= placeGridHalf
                 drawIsoTerrainTile(
                     iso = iso,
                     tile = t,
@@ -196,7 +268,8 @@ fun WorldCanvas(
                     southTerrain = safeTerrain(tx, ty + 1),
                     eastTerrain = safeTerrain(tx + 1, ty),
                     northTerrain = safeTerrain(tx, ty - 1),
-                    westTerrain = safeTerrain(tx - 1, ty)
+                    westTerrain = safeTerrain(tx - 1, ty),
+                    showPlacementTile = showPlacementTile
                 )
                 if (highQ && t == TerrainType.MOUNTAIN) {
                     visibleMountains.add(tx to ty)
@@ -204,27 +277,36 @@ fun WorldCanvas(
             }
         }
 
-        // 1.5. Worn dirt roads aligned on the 3D diamond ground plane
-        drawKingdomDirtRoads(gameState, ::toScreen, tilePx * 0.85f)
+        // 1.5. Worn dirt roads aligned on the 3D diamond ground plane (viewport-culled)
+        drawKingdomDirtRoads(gameState, ::toScreen, tilePx * 0.85f, minTx, maxTx, minTy, maxTy)
 
-        // 2. Neutral expansion zones lying flat on the tilted 3D plane
+        fun territoryVisible(cx: Float, cy: Float, radius: Float): Boolean =
+            cx + radius >= minTx - 2 && cx - radius <= maxTx + 2 &&
+                cy + radius >= minTy - 2 && cy - radius <= maxTy + 2
+
+        // 2. Neutral expansion zones lying flat on the tilted 3D plane (viewport-culled)
         val highlightExpand = commandMode == CommandMode.PLACE_BUILDING && pendingBuildingType == BuildingType.SETTLEMENT_CENTER
         gameState.expansionZones.forEach { zone ->
+            if (!territoryVisible(zone.centerX, zone.centerY, zone.radius)) return@forEach
             val occupied = gameState.allSettlements().any { it.containsPoint(zone.centerX, zone.centerY) }
             if (occupied) return@forEach
             val explored = chunkManager.getFog(zone.centerX.toInt(), zone.centerY.toInt()) != FogState.UNEXPLORED
             if (!explored && !highlightExpand) return@forEach
-            drawIsoExpansionZone(iso, zone, highlightExpand, textMeasurer)
+            drawIsoExpansionZone(iso, zone, highlightExpand, textMeasurer, cachedDashEffect = dashZone, measureCached = measureCached)
         }
 
-        // 2.5. Main kingdom & square settlement territories on the 3D diamond plane
+        // 2.5. Main kingdom & square settlement territories on the 3D diamond plane (viewport-culled)
         gameState.playerKingdom.let { k ->
-            drawIsoTerritory(iso, k.territory, k.peaceWarState, Faction.PLAYER, time, isSettlement = false)
+            if (territoryVisible(k.territory.centerX, k.territory.centerY, k.territory.radius)) {
+                drawIsoTerritory(iso, k.territory, k.peaceWarState, Faction.PLAYER, time, isSettlement = false, cachedDashEffect = dashMain)
+            }
             k.settlements.forEach { s ->
                 s.allTerritories().forEach { t ->
-                    drawIsoTerritory(iso, t, k.peaceWarState, Faction.PLAYER, time, isSettlement = true, customColor = LapisPlayer, customGlow = LapisGlow)
+                    if (territoryVisible(t.centerX, t.centerY, t.radius)) {
+                        drawIsoTerritory(iso, t, k.peaceWarState, Faction.PLAYER, time, isSettlement = true, customColor = LapisPlayer, customGlow = LapisGlow, cachedDashEffect = dashSettle)
+                    }
                 }
-                if (s.id in gameState.threatenedSettlementIds) {
+                if (s.id in gameState.threatenedSettlementIds && territoryVisible(s.baseTerritory.centerX, s.baseTerritory.centerY, s.baseTerritory.radius)) {
                     val pulse = 0.55f + 0.45f * abs(sin(time * 4.5f))
                     val c = s.baseTerritory
                     drawIsoQuad(
@@ -242,19 +324,23 @@ fun WorldCanvas(
             }
         }
         gameState.enemyKingdom.let { k ->
-            drawIsoTerritory(iso, k.territory, k.peaceWarState, Faction.ENEMY, time, isSettlement = false)
+            if (territoryVisible(k.territory.centerX, k.territory.centerY, k.territory.radius)) {
+                drawIsoTerritory(iso, k.territory, k.peaceWarState, Faction.ENEMY, time, isSettlement = false, cachedDashEffect = dashMain)
+            }
             k.settlements.forEach { s ->
                 val profile = gameState.enemyProfile(s.ownerKingdomId)
                 val kCol = profile?.let { Color(it.colorHex) } ?: CrimsonEnemy
                 val kGlow = profile?.let { Color(it.glowColorHex) } ?: CrimsonGlow
                 s.allTerritories().forEach { t ->
-                    drawIsoTerritory(iso, t, k.peaceWarState, Faction.ENEMY, time, isSettlement = true, customColor = kCol, customGlow = kGlow)
+                    if (territoryVisible(t.centerX, t.centerY, t.radius)) {
+                        drawIsoTerritory(iso, t, k.peaceWarState, Faction.ENEMY, time, isSettlement = true, customColor = kCol, customGlow = kGlow, cachedDashEffect = dashSettle)
+                    }
                 }
             }
         }
 
         // 3–5. Unified Isometric 3D Depth-Sorted Pass (sort by wx + wy = camera depth!)
-        val depthItems = ArrayList<DepthDrawable>(visibleMountains.size + 64)
+        depthItems.clear()
         for ((mtx, mty) in visibleMountains) {
             depthItems.add(DepthDrawable.Mountain(mtx + mty + 1.15f, mtx, mty))
         }
@@ -281,15 +367,15 @@ fun WorldCanvas(
         }
         depthItems.sortBy { it.sortKey }
 
-        val badgeBuildings = ArrayList<Building>()
-        val buildingTopScreenBounds = ArrayList<Triple<Float, Float, Float>>() // (left, right, apexY)
+        badgeBuildings.clear()
+        buildingTopScreenBounds.clear()
         for (item in depthItems) {
             when (item) {
                 is DepthDrawable.Mountain -> drawClassicMountainPeak3D(iso, item.tx, item.ty)
                 is DepthDrawable.Resource -> {
                     val rz = groundZ(item.node.tileX + 0.5f, item.node.tileY + 0.5f)
                     val pos = iso.project(item.node.tileX + 0.5f, item.node.tileY + 0.5f, rz)
-                    drawClassicResourceNode(item.node, pos, tilePx, item.node.id == selectedResourceNodeId, time, textMeasurer, iso)
+                    drawClassicResourceNode(item.node, pos, tilePx, item.node.id == selectedResourceNodeId, time, textMeasurer, iso, measureCached)
                 }
                 is DepthDrawable.Structure -> {
                     val b = item.building
@@ -358,12 +444,15 @@ fun WorldCanvas(
             val by = apex.y - 24f
             drawRoundRect(Color(0xDD1A1510), Offset(bx, by), Size(bw, 17f), CornerRadius(8f, 8f))
             drawRoundRect(badgeColor, Offset(bx, by), Size(bw, 17f), CornerRadius(8f, 8f), style = Stroke(1.3f))
-            drawText(textMeasurer, badgeText, Offset(bx + 8f, by + 1.5f), style = TextStyle(color = badgeColor, fontSize = 9.sp, fontWeight = FontWeight.Bold))
+            drawText(measureCached(badgeText, TextStyle(color = badgeColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)), topLeft = Offset(bx + 8f, by + 1.5f))
         }
 
-        // Functional Rally Point Flags & dashed connectors
+        // Functional Rally Point Flags & dashed connectors (viewport-culled)
         for (b in gameState.buildings) {
             val rally = b.rallyPoint ?: continue
+            val bVisible = b.centerX >= minTx - 4 && b.centerX <= maxTx + 4 && b.centerY >= minTy - 4 && b.centerY <= maxTy + 4
+            val rVisible = rally.x >= minTx - 4 && rally.x <= maxTx + 4 && rally.y >= minTy - 4 && rally.y <= maxTy + 4
+            if (!bVisible && !rVisible) continue
             if (b.faction == Faction.ENEMY && chunkManager.getFog(rally.x.toInt(), rally.y.toInt()) != FogState.VISIBLE) continue
             val profile = if (b.faction == Faction.ENEMY) gameState.enemyProfile(b.ownerKingdomId) else null
             drawRallyFlag(b, rally, ::toScreen, tilePx, b.id == selectedBuildingId, time, profile?.let { Color(it.colorHex) }, profile?.let { Color(it.glowColorHex) })
@@ -403,7 +492,10 @@ fun WorldCanvas(
             }
 
         val mistRadius = tilePx * 1.48f
-        val fogBaseColor = Color(0xFF0A0E18)
+        val rExploredBorder = mistRadius * 0.92f
+        val rExploredOuter = mistRadius * 0.95f
+        val rUnexploredPuff = mistRadius * 1.15f
+        val rVisibleEdge = mistRadius * 0.90f
         for (sum in minSum..maxSum) {
             val txStart = (sum - maxTy).coerceAtLeast(minTx)
             val txEnd = (sum - minTy).coerceAtMost(maxTx)
@@ -421,34 +513,26 @@ fun WorldCanvas(
                             safeFog(tx, ty + 1) == FogState.VISIBLE
                         val c = iso.project(tx + 0.5f, ty + 0.5f, elev)
                         if (touchesVisible) {
-                            // Soft radial mist fade along VISIBLE <-> EXPLORED border
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(FogExploredOverlay.copy(alpha = 0.52f), Color.Transparent),
-                                    center = c,
-                                    radius = mistRadius * 0.92f
-                                ),
-                                radius = mistRadius * 0.92f,
-                                center = c
-                            )
+                            withTransform({
+                                translate(c.x, c.y)
+                                scale(rExploredBorder, rExploredBorder, Offset.Zero)
+                            }) {
+                                drawCircle(brush = fogExploredBorderBrush, radius = 1f, center = Offset.Zero)
+                            }
                         } else {
                             drawIsoQuad(iso, tx.toFloat(), ty.toFloat(), tx + 1f, ty + 1f, elev, FogExploredOverlay.copy(alpha = 0.86f), expandPx = 1.6f)
                         }
-                        // Soft outer blend toward adjacent unexplored tiles
                         if (safeFog(tx - 1, ty) == FogState.UNEXPLORED ||
                             safeFog(tx + 1, ty) == FogState.UNEXPLORED ||
                             safeFog(tx, ty - 1) == FogState.UNEXPLORED ||
                             safeFog(tx, ty + 1) == FogState.UNEXPLORED
                         ) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(Color.Transparent, fogBaseColor.copy(alpha = 0.55f)),
-                                    center = c,
-                                    radius = mistRadius * 0.95f
-                                ),
-                                radius = mistRadius * 0.95f,
-                                center = c
-                            )
+                            withTransform({
+                                translate(c.x, c.y)
+                                scale(rExploredOuter, rExploredOuter, Offset.Zero)
+                            }) {
+                                drawCircle(brush = fogExploredOuterBrush, radius = 1f, center = Offset.Zero)
+                            }
                         }
                     }
                     FogState.UNEXPLORED -> {
@@ -458,21 +542,13 @@ fun WorldCanvas(
                             safeFog(tx, ty - 1) != FogState.UNEXPLORED ||
                             safeFog(tx, ty + 1) != FogState.UNEXPLORED
                         if (touchesExplored) {
-                            // Feathered dark mist puff softly overlapping explored edge
                             val c = iso.project(tx + 0.5f, ty + 0.5f, 0.06f)
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        fogBaseColor.copy(alpha = 0.92f),
-                                        fogBaseColor.copy(alpha = 0.56f),
-                                        Color.Transparent
-                                    ),
-                                    center = c,
-                                    radius = mistRadius * 1.15f
-                                ),
-                                radius = mistRadius * 1.15f,
-                                center = c
-                            )
+                            withTransform({
+                                translate(c.x, c.y)
+                                scale(rUnexploredPuff, rUnexploredPuff, Offset.Zero)
+                            }) {
+                                drawCircle(brush = fogUnexploredPuffBrush, radius = 1f, center = Offset.Zero)
+                            }
                         }
                     }
                     FogState.VISIBLE -> {
@@ -483,15 +559,12 @@ fun WorldCanvas(
                             safeFog(tx, ty + 1) == FogState.UNEXPLORED
                         if (touchesUnexplored) {
                             val c = iso.project(tx + 0.5f, ty + 0.5f, elev)
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(Color.Transparent, fogBaseColor.copy(alpha = 0.42f)),
-                                    center = c,
-                                    radius = mistRadius * 0.90f
-                                ),
-                                radius = mistRadius * 0.90f,
-                                center = c
-                            )
+                            withTransform({
+                                translate(c.x, c.y)
+                                scale(rVisibleEdge, rVisibleEdge, Offset.Zero)
+                            }) {
+                                drawCircle(brush = fogVisibleEdgeBrush, radius = 1f, center = Offset.Zero)
+                            }
                         }
                     }
                 }
@@ -500,12 +573,7 @@ fun WorldCanvas(
 
         // 8. Visual FX (smaller, crisp, non-overlapping TEXT_POP positioned cleanly above buildings)
         if (gameState.settings.showParticles) {
-            val placedPopBoxes = ArrayList<Pair<Offset, Size>>()
-            val popShadow = androidx.compose.ui.graphics.Shadow(
-                color = Color(0xE0000000),
-                offset = Offset(1f, 1.5f),
-                blurRadius = 3f
-            )
+            placedPopBoxes.clear()
             for (fx in gameState.effects) {
                 if (fx.x < minTx - 2 || fx.x > maxTx + 2 || fx.y < minTy - 2 || fx.y > maxTy + 2) continue
                 val ratio = (fx.life / fx.maxLife).coerceIn(0f, 1f)
@@ -588,42 +656,59 @@ fun WorldCanvas(
         if (commandMode == CommandMode.PLANT_TREE) {
             val c = iso.project(camera.centerX, camera.centerY, groundZ(camera.centerX, camera.centerY) + 0.08f)
             drawOval(EmeraldPeace.copy(alpha = 0.22f), Offset(c.x - tilePx * 0.7f, c.y - tilePx * 0.35f), Size(tilePx * 1.4f, tilePx * 0.7f))
-            drawOval(EmeraldPeace, Offset(c.x - tilePx * 0.7f, c.y - tilePx * 0.35f), Size(tilePx * 1.4f, tilePx * 0.7f), style = Stroke(2.6f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f))))
+            drawOval(EmeraldPeace, Offset(c.x - tilePx * 0.7f, c.y - tilePx * 0.35f), Size(tilePx * 1.4f, tilePx * 0.7f), style = Stroke(2.6f, pathEffect = dashPlant))
         }
 
         // 10. Roc deployment rings & flight path
         gameState.playerRoc.activeDeployment?.let { dep ->
             val dp = iso.project(dep.dropX, dep.dropY, groundZ(dep.dropX, dep.dropY) + 0.08f)
             val r = tilePx * (1.5f + sin(time * 5f) * 0.16f)
-            drawOval(SkyRocGlow.copy(alpha = 0.78f), Offset(dp.x - r, dp.y - r * 0.5f), Size(r * 2f, r), style = Stroke(3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))))
+            drawOval(SkyRocGlow.copy(alpha = 0.78f), Offset(dp.x - r, dp.y - r * 0.5f), Size(r * 2f, r), style = Stroke(3f, pathEffect = dashSettle))
         }
         gameState.playerRoc.targetX?.let { tx ->
             val ty = gameState.playerRoc.targetY ?: return@let
-            drawLine(SkyRocGlow.copy(alpha = 0.45f), iso.project(gameState.playerRoc.x, gameState.playerRoc.y, 1.8f), iso.project(tx, ty, 1.8f), strokeWidth = 2.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f)))
+            drawLine(SkyRocGlow.copy(alpha = 0.45f), iso.project(gameState.playerRoc.x, gameState.playerRoc.y, 1.8f), iso.project(tx, ty, 1.8f), strokeWidth = 2.4f, pathEffect = dashRoc)
         }
 
         // 11. Mythical Rocs soaring high above the 3D isometric battlefield
         if (chunkManager.getFog(gameState.enemyRoc.x.toInt(), gameState.enemyRoc.y.toInt()) != FogState.UNEXPLORED ||
             gameState.enemyRoc.activeDeployment != null
         ) {
-            drawMythicalRoc(gameState.enemyRoc, iso.project(gameState.enemyRoc.x, gameState.enemyRoc.y, 2.2f), tilePx, false, textMeasurer, time)
+            drawMythicalRoc(gameState.enemyRoc, iso.project(gameState.enemyRoc.x, gameState.enemyRoc.y, 2.2f), tilePx, false, textMeasurer, time, measureCached)
         }
-        drawMythicalRoc(gameState.playerRoc, iso.project(gameState.playerRoc.x, gameState.playerRoc.y, 2.2f), tilePx, selectedRoc, textMeasurer, time)
+        drawMythicalRoc(gameState.playerRoc, iso.project(gameState.playerRoc.x, gameState.playerRoc.y, 2.2f), tilePx, selectedRoc, textMeasurer, time, measureCached)
 
-        // 12. Subtle golden-hour directional sunlight & atmospheric perspective vignette
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x1EFFE6A8), Color(0x00FFE6A8)),
-                center = Offset(size.width * 0.12f, size.height * 0.06f),
-                radius = maxOf(size.width, size.height) * 0.76f
-            )
+        // 12. Subtle golden-hour directional sunlight & atmospheric perspective vignette (cached)
+        drawRect(brush = brushCache.sunlightBrush)
+        drawRect(brush = brushCache.vignetteBrush)
+    }
+}
+
+private class CanvasSizeHolder(var value: Size = Size.Zero)
+
+private class ScreenBrushCache {
+    private var cachedSize: Size = Size.Unspecified
+    var backgroundBrush: Brush = Brush.verticalGradient(listOf(Color(0xFF141D2E), Color(0xFF0E1420), Color(0xFF0A0D16)))
+    var sunlightBrush: Brush = Brush.radialGradient(listOf(Color(0x1EFFE6A8), Color(0x00FFE6A8)), Offset.Zero, 100f)
+    var vignetteBrush: Brush = Brush.linearGradient(listOf(Color.Transparent, Color(0x220A0F20)), Offset.Zero, Offset(100f, 100f))
+
+    fun ensure(size: Size) {
+        if (size == cachedSize || size.width <= 0f || size.height <= 0f) return
+        cachedSize = size
+        backgroundBrush = Brush.verticalGradient(
+            colors = listOf(Color(0xFF141D2E), Color(0xFF0E1420), Color(0xFF0A0D16)),
+            startY = 0f,
+            endY = size.height
         )
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(Color.Transparent, Color(0x220A0F20)),
-                start = Offset(0f, 0f),
-                end = Offset(size.width, size.height)
-            )
+        sunlightBrush = Brush.radialGradient(
+            colors = listOf(Color(0x1EFFE6A8), Color(0x00FFE6A8)),
+            center = Offset(size.width * 0.12f, size.height * 0.06f),
+            radius = maxOf(size.width, size.height) * 0.76f
+        )
+        vignetteBrush = Brush.linearGradient(
+            colors = listOf(Color.Transparent, Color(0x220A0F20)),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height)
         )
     }
 }
@@ -686,7 +771,8 @@ private fun DrawScope.drawMythicalRoc(
     tilePx: Float,
     selected: Boolean,
     textMeasurer: TextMeasurer,
-    time: Float = 0f
+    time: Float = 0f,
+    measureCached: ((String, TextStyle) -> TextLayoutResult)? = null
 ) {
     val span = tilePx * (2.68f + (roc.capacityLevel - 1) * 0.16f)
     val wingBeat = sin(roc.wingPhase)
@@ -780,6 +866,12 @@ private fun DrawScope.drawMythicalRoc(
         val by = pos.y - altitudeLift - span * 0.48f
         drawRoundRect(Color(0xEE141820), Offset(bx, by), Size(54f, 20f), CornerRadius(10f, 10f))
         drawRoundRect(if (isPlayer) RoyalGold else CrimsonGlow, Offset(bx, by), Size(54f, 20f), CornerRadius(10f, 10f), style = Stroke(width = 1.4f))
-        drawText(textMeasurer, badge, Offset(bx + 9f, by + 2f), style = TextStyle(color = BrightGold, fontSize = 11.sp, fontWeight = FontWeight.Bold))
+        val badgeStyle = TextStyle(color = BrightGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        val layout = measureCached?.invoke(badge, badgeStyle)
+        if (layout != null) {
+            drawText(layout, topLeft = Offset(bx + 9f, by + 2f))
+        } else {
+            drawText(textMeasurer, badge, Offset(bx + 9f, by + 2f), style = badgeStyle)
+        }
     }
 }

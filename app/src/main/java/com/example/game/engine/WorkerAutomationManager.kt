@@ -48,8 +48,40 @@ class WorkerAutomationManager(
 
         var next = state
         var assignedCount = 0
+        val remainingIdle = idleWorkers.toMutableList()
 
-        for (worker in idleWorkers) {
+        // 1. Prioritize stalled friendly buildings that have no worker currently building them
+        val stalledBuildings = next.buildings.filter { b ->
+            b.faction == Faction.PLAYER &&
+                !b.isComplete &&
+                next.units.none { u ->
+                    u.faction == Faction.PLAYER &&
+                        u.type == UnitType.WORKER &&
+                        u.activity == UnitActivity.BUILDING &&
+                        u.targetEntityId == b.id &&
+                        u.hp > 0f
+                }
+        }
+        for (building in stalledBuildings) {
+            if (assignedCount >= maxAssignmentsPerTick || remainingIdle.isEmpty()) break
+            val nearest = remainingIdle.minByOrNull { w ->
+                val dx = w.x - building.centerX
+                val dy = w.y - building.centerY
+                dx * dx + dy * dy
+            } ?: break
+            val updated = unitManager.issueBuildOrder(next, setOf(nearest.id), building.id)
+            val assigned = updated.units.any {
+                it.id == nearest.id && it.activity == UnitActivity.BUILDING && it.targetEntityId == building.id
+            }
+            if (assigned) {
+                next = updated
+                remainingIdle.remove(nearest)
+                assignedCount++
+            }
+        }
+
+        // 2. Assign remaining idle workers to lowest-stock safe resource or unmanned farm
+        for (worker in remainingIdle) {
             if (assignedCount >= maxAssignmentsPerTick) break
 
             val res = next.playerKingdom.resources
